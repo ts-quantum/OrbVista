@@ -1,3 +1,14 @@
+""" 
+Roadmap:
+- input builder (opt, freq, irc) and molecule builder
+- output reader (orca, nwchem, psi4) - opt, freq, irc
+- animate and export opt, freq (irc)
+- enable custom 2D slices (ESP, Orbital, Spin)
+- input builder and output reader for NICS
+- animate and export iso value scan
+- animate and export MO Transition 
+"""
+
 import sys, os, platform
 # macOS (Apple Silicon Check)
 import pyvista as pv
