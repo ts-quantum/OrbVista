@@ -2,11 +2,11 @@
 Roadmap:
 - input builder (opt, freq, irc) and molecule builder
 - output reader (orca, nwchem, psi4) - opt, freq, irc
-- animate and export opt, freq (irc)
+- animate and export (mp4, povray, blender) opt, freq (irc)
 - enable custom 2D slices (ESP, Orbital, Spin)
 - input builder and output reader for NICS
-- animate and export iso value scan
-- animate and export MO Transition 
+- animate and export (mp4, povray, blender) iso value sweep
+- animate and export (mp4, povray, blender) MO Excitation (e.g. HOMO/LUMO) 
 """
 
 import sys, os, platform
