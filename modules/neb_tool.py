@@ -10,7 +10,7 @@ import pyvista as pv
 from scipy.spatial.distance import cdist
 from scipy.optimize import linear_sum_assignment
 
-from modules.draw import (draw_mol, cpk_colors, cov_radii, default_radius)
+from modules.draw import (draw_mol)
 from modules.draw import draw_atom_labels
 from modules.class_mol_data import (MoleculeData)
 from modules.sym_to_z import SYMBOL_TO_Z
@@ -298,7 +298,6 @@ class NEB_Tool(QtWidgets.QDialog):
         visual_objects = draw_mol(
             points, 
             types, 
-            cpk_colors, 
             highlight_ids=self.highlight_ids[plt_id]
         )
         for mesh, args in visual_objects:
@@ -764,12 +763,12 @@ class NEB_Tool(QtWidgets.QDialog):
             self.overlay_coords_2 = c_coords2 @ axes2
 
             # 5. Draw structure 1 (original, transparent); it now uses a clean (15, 3) array
-            obj1 = draw_mol(self.overlay_coords_1, self.overlay_types_1, cpk_colors)
+            obj1 = draw_mol(self.overlay_coords_1, self.overlay_types_1)
             for mesh, args in obj1:
                 plotter.add_mesh(mesh, opacity=0.5, **args)
             
             # 6. Draw structure 2 (the movable yellow molecule)
-            obj2 = draw_mol(self.overlay_coords_2, self.overlay_types_2, cpk_colors)
+            obj2 = draw_mol(self.overlay_coords_2, self.overlay_types_2)
             for mesh, args in obj2:
                 highlight_args = {**args, "color": "yellow"} 
                 actor = plotter.add_mesh(mesh, **highlight_args)
@@ -885,7 +884,7 @@ class NEB_Tool(QtWidgets.QDialog):
             plotter_ts.clear()
             
             # Jetzt übergeben wir ein garantiertes Nx3-Array an draw_mol
-            obj_ts = draw_mol(self.ts_coords, types_1, cpk_colors)
+            obj_ts = draw_mol(self.ts_coords, types_1)
             for mesh, args in obj_ts:
                 plotter_ts.add_mesh(mesh, **args)
                 

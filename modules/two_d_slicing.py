@@ -453,7 +453,6 @@ class two_d_slicing(QtWidgets.QDialog):
         visual_objects = draw_mol(
             self.atm_points, 
             self.atm_types, 
-            cpk_colors, 
             highlight_ids=self.highlight_ids,
             show_bq = False,
             show_atoms= True

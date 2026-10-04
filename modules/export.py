@@ -25,12 +25,10 @@ def export_pov_header_mo(filename="test.inc", object_name="name",
 #declare color_pos = rgb <{rgb_pos[0]:.3f}, {rgb_pos[1]:.3f}, {rgb_pos[2]:.3f}>;
 #declare color_neg = rgb <{rgb_neg[0]:.3f}, {rgb_neg[1]:.3f}, {rgb_neg[2]:.3f}>;
 // Pre-defined Finishes
-// 1. Die Presets definieren (mit umschließenden finish-Klammern)
 #declare Fin_Std      = finish {{ phong 0.3 ambient 0.2 diffuse 0.6 }}
 #declare Fin_Glassy   = finish {{ phong 0.9 specular 0.8 reflection 0.1 roughness 0.001 }}
 #declare Fin_Metallic = finish {{ phong 0.5 metallic 0.7 brilliance 2.0 diffuse 0.3 }}
 #declare Fin_Matte    = finish {{ phong 0.0 ambient 0.1 diffuse 0.8 }}
-// 2. Die Auswahl treffen (das macht dein Python-Export)
 #declare OrbFinish = Fin_Glassy; 
 //
         """) 
@@ -367,11 +365,22 @@ def export_pov_esp(mesh, filename="test.inc", object_name="name",
 # combine all objects
     with open(filename, 'a') as f:
         f.write(f"""\
-// Combine Atoms, Bonds and Mesh 
+// Combine Atoms and Bonds
 #declare {object_name} = union {{
     object {{AtomsGroup}}
     object {{BondsGroup}}
     object {{MeshObject}}
+}}
+        """)
+
+def export_mol_only(filename="test.inc", object_name="name"): 
+    # combine all objects
+    with open(filename, 'a') as f:
+        f.write(f"""\
+// Combine Atoms, Bonds and Mesh 
+#declare {object_name} = union {{
+    object {{AtomsGroup}}
+    object {{BondsGroup}}
 }}
         """)
 
