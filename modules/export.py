@@ -7,6 +7,7 @@ from collections import defaultdict
 from pyscf import lib
 from PySide6.QtCore import QThread, Signal
 from modules.draw import get_validated_dm
+from modules.draw import cpk_colors, cov_radii, default_radius
 
 def export_pov_header_mo(filename="test.inc", object_name="name", 
                        trans=0.66, color_pos="#F60505F3", 
@@ -149,8 +150,7 @@ def export_pov_colorbar(filename="test.inc", cmap_name="bwr", clim=[-0.02,0.02],
         f.write("}\n")
 
 ##############################################################
-def export_pov_mol(points, atom_types, cov_radii, default_radius, cpk_colors=None, 
-                       filename="test.inc", ):
+def export_pov_mol(points, atom_types, filename="test.inc", ):
     #AtomsGroup
     with open(filename, 'a') as f:
         f.write(f"#declare AtomsGroup = union {{\n")

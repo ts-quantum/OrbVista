@@ -1,15 +1,5 @@
-""" 
-Roadmap:
-- input builder (opt, freq, irc) and molecule builder
-- output reader (orca, nwchem, psi4) - opt, freq, irc
-- animate and export (mp4, povray, blender) opt, freq (irc)
-- enable custom 2D slices (ESP, Orbital, Spin)
-- input builder and output reader for NICS
-- animate and export (mp4, povray, blender) iso value sweep
-- animate and export (mp4, povray, blender) MO Excitation (e.g. HOMO/LUMO) 
-"""
-
-import sys, os, platform
+import sys, os, platform, io
+from pathlib import Path
 # macOS (Apple Silicon Check)
 import pyvista as pv
 import vtk
@@ -18,7 +8,6 @@ if platform.system() == "Darwin":
     if base_dir not in sys.path:
         sys.path.insert(0, base_dir)
     os.environ["QT_API"] = "pyside6"
-    
 else: #Linux
     os.environ.update({
         "QT_QPA_PLATFORM": "xcb",
@@ -54,392 +43,77 @@ else: #Linux
     vtk.vtkLogger.SetStderrVerbosity(vtk.vtkLogger.VERBOSITY_OFF)
     import psutil
 
-from PySide6 import QtWidgets, QtCore, QtGui
-from PySide6.QtWidgets import QApplication, QColorDialog, QFileDialog, QMessageBox
-from PySide6.QtWidgets import QDialog, QTextEdit, QVBoxLayout
-from PySide6.QtGui import QColor
-from PySide6.QtCore import QStringListModel, Qt
-from PySide6.QtCore import QThread
+from PySide6 import QtWidgets, QtGui, QtCore
+from qtpy import uic
+from PySide6.QtWidgets import (QColorDialog, QMessageBox, QApplication, 
+            QFileDialog, QDialog, QMenu)
+from PySide6.QtGui import QColor, QCursor
+from PySide6.QtCore import QStringListModel, Qt, QItemSelectionModel
 from pyvistaqt import QtInteractor 
+from PySide6.QtCore import QThread
+
+import numpy as np
+
 import matplotlib
 matplotlib.use('QtAgg')
-import matplotlib.pyplot as plt
 from matplotlib import colormaps
-import numpy as np
-import pyscf.tools.molden as molden_tools
-from pyscf import data, lib, gto
-from cclib.io import ccread
-from collections import defaultdict
+from matplotlib.ticker import ScalarFormatter
+from pyscf import lib
 import time, subprocess
 
+import math
+import copy
+import pyperclip
+import json
+from collections import deque, defaultdict
+
+# custom imports:
+from modules.draw import (draw_mol, draw_atom_labels, get_bond_list, 
+                          cov_radii, default_radius,
+                          draw_dens, draw_esp, draw_esp_gpaw,draw_orb_molden, draw_orb, draw_spin,
+                          draw_spin_mapped, prep_esp_molden)
+from modules.draw import ESPWorkerThread
+from modules.draw import ColormapDelegate 
 from modules.export import (export_pov_colorbar, export_pov_esp, export_pov_mol, export_pov_header_esp,
                             export_pov_header_mo, export_pov_header_mol, export_pov_header_spin,
                             export_pov_header_spin_mapped, export_pov_mo, create_3d_colorbar_group,
                             save_cube, save_xyz)
-from modules.draw import (draw_dens, draw_esp, draw_esp_gpaw, draw_mol, draw_orb_molden, draw_orb, draw_spin,
-                          draw_spin_mapped, prep_esp_molden)
-from modules.draw import ESPWorkerThread
 from modules.export import CubeWorkerThread
+from modules.mopac import xyz_to_mopac_zmat
+from modules.output_parser import (generate_vibration_trajectory)
 
-from modules.grid import Ui_Grid_settings
-class GridSettingsDialog(QtWidgets.QDialog, Ui_Grid_settings):
-    def __init__(self, parent, nx, ny, nz, padding, iso, iso_m):
-        super().__init__(parent)
-        self.setupUi(self) 
-        # current values from main app are written to UI fields
-        self.edit_nx.setText(str(nx))
-        self.edit_ny.setText(str(ny))
-        self.edit_nz.setText(str(nz))
-        self.edit_padding.setText(str(padding))
-        self.edit_iso.setText(str(iso))
-        self.edit_iso_m.setText(str(iso_m))
-        
-        # connect events and define signals ("Accept" returns 'Accepted')
-        self.apply.clicked.connect(self.accept)
-        self.cancel.clicked.connect(self.reject)
+from modules.nics import (cuboid, generate_radial_nics_points, draw_nics_shell_geometry,
+                  gen_bounding_plane, plot_nics_data)
 
-    def get_values(self):
-        # return values (from UI fields)
-        try:
-            return (
-                int(self.edit_nx.text()),
-                int(self.edit_ny.text()),
-                int(self.edit_nz.text()),
-                float(self.edit_padding.text()),
-                float(self.edit_iso.text()),
-                float(self.edit_iso_m.text())
-            )
-        except ValueError:
-            return None
+from modules.gen_input import (gen_mopac, gen_orca, gen_nwchem, gen_psi4_api, gen_psi4_file)
+from modules.z_ma_editor import z_ma_editor
+from modules.class_mol_data import (MoleculeData)
+from modules.sym_to_z import SYMBOL_TO_Z
+Z_TO_SYMBOL = {v: k for k, v in SYMBOL_TO_Z.items()}
+from modules.class_frag_data import (initialize_fragment_database, 
+        parse_obd_file, DB_dict, FragmentData)
+from modules.class_mpl_canvas import MplCanvas
+from modules.two_d_slicing import two_d_slicing
+from modules.neb_tool import NEB_Tool
+from modules.ftir import IRSpecDialog
 
-class HelpWindow(QDialog):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("OrbVista Help & Manual")
-        self.resize(600, 400)
-        layout = QVBoxLayout(self)
-        
-        self.text_area = QTextEdit()
-        self.text_area.setReadOnly(True)
+from modules.help import HelpWindow, CreditsWindow
 
-        help_text_html = self.load_help_content()
-        self.text_area.setHtml(help_text_html) 
-        layout.addWidget(self.text_area)
+class OrbVista(QtWidgets.QMainWindow):
 
-    def load_help_content(self):
-        file_path = os.path.join(os.path.dirname(__file__), "./modules/manual.html")
-        if os.path.exists(file_path):
-            with open(file_path, "r", encoding="utf-8") as f:
-                return f.read()
-        return "<h1>Manual file not found.</h1>"
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
 
-class CreditsWindow(QDialog):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("OrbVista Credits")
-        self.resize(600, 400)
-        layout = QVBoxLayout(self)
-        
-        self.text_area = QTextEdit()
-        self.text_area.setReadOnly(True)
-
-        help_text_html = self.load_help_content()
-        self.text_area.setHtml(help_text_html) 
-        layout.addWidget(self.text_area)
-
-    def load_help_content(self):
-        file_path = os.path.join(os.path.dirname(__file__), "./modules/credits.html")
-        if os.path.exists(file_path):
-            with open(file_path, "r", encoding="utf-8") as f:
-                return f.read()
-        return "<h1>Credits file not found.</h1>"
-    
-class ColormapDelegate(QtWidgets.QStyledItemDelegate):
-    def paint(self, painter, option, index):
-        # Basic Options (Background, Focus)
-        self.initStyleOption(option, index)
-        painter.save()
-        # 1. Background
-        option.widget.style().drawControl(QtWidgets.QStyle.CE_ItemViewItem, option, painter, option.widget)
-        # 2. retriece data
-        cmap_name = index.data(QtCore.Qt.DisplayRole)
-        #PyQt6:
-        #cmap_name = index.data(QtCore.Qt.ItemDataRole.DisplayRole)
-        cmap = plt.get_cmap(cmap_name)
-        # 3. draw colorbar
-        rect = option.rect
-        bar_width = 60
-        margin = 5
-        # Gradient (0.0 bis 1.0)
-        gradient_rect = QtCore.QRect(rect.left() + margin, rect.top() + 2, bar_width, rect.height() - 4)
-        grad = QtGui.QLinearGradient(gradient_rect.topLeft(), gradient_rect.topRight())
-        # Generate support points for the gradient from Matplotlib.
-        for x in np.linspace(0, 1, 10):
-            rgba = cmap(x)
-            color = QtGui.QColor.fromRgbF(rgba[0], rgba[1], rgba[2])
-            grad.setColorAt(x, color)
-        painter.fillRect(gradient_rect, grad)
-        # 4. Text next to colorbar
-        text_rect = QtCore.QRect(gradient_rect.right() + 10, rect.top(), rect.width() - bar_width - 20, rect.height())
-        painter.drawText(text_rect, QtCore.Qt.AlignVCenter, cmap_name)
-        #PyQt6
-        #painter.drawText(text_rect, QtCore.Qt.AlignmentFlag.AlignVCenter, cmap_name)
-        painter.restore()
-
-class MoleculeData: #always call arguments by name! 
-                    #no special order "*"
-                    #e.g. obj=MoleculeData(atoms=atoms, type="molden")
-    def __init__(self, *, name=None, type=None,
-                 atoms=None, grid=None, atom_points=None, atom_types=None,
-                 mol=None, mo_energy=None, mo_coeff=None, mo_occ=None,
-                 orb_labels=None, spin=None, grid_values=None, surf_mesh=None,
-                 grid_indices=None
-                 ):
-        self.name=name
-        self.atoms=atoms
-        self.grid=grid
-        self.atom_points=atom_points
-        self.atom_types=atom_types
-        self.type=type
-        self.mol=mol
-        self.mo_energy=mo_energy
-        self.mo_coeff=mo_coeff
-        self.mo_occ=mo_occ
-        self.orb_labels=orb_labels
-        self.spin=spin
-        self.grid_values = grid_values
-        self.surf_mesh = surf_mesh
-        self.grid_indices = grid_indices
-
-    # Solid State DFT dens and esp cubes
-    @classmethod
-    def from_gpaw_cube(cls, filepath):
-        bohr_to_angstrom = 0.529177
-        # Faktor, um Elektronendichte von e/Bohr^3 in e/Angstrom^3 (wie VESTA) umzurechnen
-        bohr3_to_angstrom3 = 1.0 / (bohr_to_angstrom**3) 
-        fname = os.path.basename(filepath)
-        
-        with open(filepath, 'r') as f:
-            lines = f.readlines()
-            
-        line3 = lines[2].split()
-        num_atoms = abs(int(line3[0]))
-        origin = np.array([float(x) for x in line3[1:4]]) * bohr_to_angstrom
-
-        # 3D-Gittervektoren (Voxel-Kanten) auslesen
-        voxel_matrix = np.zeros((3, 3))
-        grid_shape = []
-        for i in range(3):
-            parts = lines[3 + i].split()
-            grid_shape.append(int(parts[0]))
-            voxel_matrix[i] = np.array([float(x) for x in parts[1:4]]) * bohr_to_angstrom
-
-        # Atome einlesen
-        atoms_list = []
-        atom_types = []
-        for i in range(6, 6 + num_atoms):
-            parts = lines[i].split()
-            atom_types.append(int(parts[0]))
-            atoms_list.append([float(x) * bohr_to_angstrom for x in parts[2:5]])
-        
-        atom_points = np.array(atoms_list)
-
-        # Volumendaten parsen
-        data_words = []
-        for line in lines[6 + num_atoms:]:
-            data_words.extend(line.split())
-        
-        # Array formen und direkt in VESTA-Einheiten umrechnen!
-        grid_values = np.array(data_words, dtype=float).reshape(grid_shape) * bohr3_to_angstrom3
-
-                # --- FIX: Gitteraufbau in echten Integerschritten für korrekte Angström-Skala ---
-        # Wir nutzen np.arange von 0 bis grid_shape (Anzahl der Voxel)
-        a = np.arange(grid_shape[0])
-        b = np.arange(grid_shape[1])
-        c = np.arange(grid_shape[2])
-        
-        # Erzeuge die diskreten Gitterpunkte
-        A, B, C = np.meshgrid(a, b, c, indexing='ij')
-        points = np.stack([A, B, C], axis=-1)
-        
-        # Jedes diskrete Voxel [i, j, k] mit den realen Voxel-Vektoren multiplizieren!
-        # Das transformiert das Grid exakt in den echten Angström-Raum zu den Atomen.
-        real_points = np.dot(points, voxel_matrix) + origin
-        
-        # Erzeuge das strukturierte PyVista-Gitter
-        grid = pv.StructuredGrid(real_points[..., 0], real_points[..., 1], real_points[..., 2])
- 
-        # 'F'-Order sorgt dafür, dass die schnellen/langsamen Achsen von GPAW deckungsgleich liegen
-        grid['scalars'] = grid_values.flatten(order='F')
-
-        return cls(
-            name=fname,
-            atom_points=atom_points,
-            atom_types=np.array(atom_types),
-            grid=grid,
-            grid_values=grid_values
-        )
-
-
-    @classmethod
-    def from_cube(cls, filepath):
-        bohr_to_angstrom = 0.529177
-        fname = os.path.basename(filepath)
-        
-        with open(filepath, 'r') as f:
-            lines = f.readlines()
-        # Line 3: Number of Atoms and Origin
-        line3 = lines[2].split()
-        num_atoms = abs(int(line3[0]))
-        # convert origin in cube file (bohr to angstrom)
-        origin = np.array([float(x) for x in line3[1:4]]) * bohr_to_angstrom
-        # Lines 4, 5, 6: Spacing for x, y, z
-        # assumption: orthogonal grid
-        spacing_x = float(lines[3].split()[1]) * bohr_to_angstrom
-        spacing_y = float(lines[4].split()[2]) * bohr_to_angstrom
-        spacing_z = float(lines[5].split()[3]) * bohr_to_angstrom
-        spacing = [spacing_x, spacing_y, spacing_z]
-
-        # read atoms from line 7 following
-        atoms_list = []
-        atom_types = []
-        for i in range(6, 6 + num_atoms):
-            parts = lines[i].split()
-            atom_types.append(int(parts[0]))
-            atoms_list.append([float(x) * bohr_to_angstrom for x in parts[2:5]])
-        
-        atom_points = np.array(atoms_list)
-
-        # read grid via PyVista, but replace geometry
-        reader = pv.get_reader(filepath)
-        grid = reader.read(grid=True)
-        
-        # alignment
-        grid.origin = origin
-        grid.spacing = spacing
-
-        return cls(
-            name=fname,
-            atom_points=atom_points,
-            atom_types=np.array(atom_types),
-            grid=grid
-        )
-
-    @classmethod
-    def from_molden(cls, filepath):
-        short_name = os.path.basename(filepath)
-        mol, mo_energy, mo_coeff, mo_occ, orb_labels, spin = molden_tools.load(filepath)
-        mol.build()
-        atom_points = mol.atom_coords() * 0.529177 
-        atom_types = [data.elements.charge(mol.atom_symbol(i))
-                        for i in range(mol.natm)]
-        return cls(
-            name=short_name, 
-            atom_points=atom_points,
-            atom_types=atom_types,
-            type="molden",
-            mol=mol,
-            mo_energy=mo_energy,
-            mo_coeff=mo_coeff,
-            mo_occ=mo_occ,
-            orb_labels=orb_labels,
-            spin=spin
-        )
-
-    @classmethod
-    def fix_fchk_format(cls,filepath):
-        import re
-        import io    
-        with open(filepath, 'r') as f:
-            lines = f.readlines()
-        fixed_lines = []
-        for line in lines:
-            # check and repair all lines containing data (if necessary)
-            if line.startswith(" "):
-                # look for number followed by sign (no e/E)
-                # e.g.: 0.123-4.567 -> 0.123 -4.567
-                line = re.sub(r'(\d)([+-]\d\.)', r'\1 \2', line)
-                # Special case for 'lost' spaces with extreme exponents.
-                # e.g.: 5.78e-02-4.48e-149 -> 5.78e-02 -4.48e-149
-                line = re.sub(r'(e[+-]\d{2,3})([+-]\d\.)', r'\1 \2', line)
-                
-            fixed_lines.append(line)
-            
-        return io.StringIO("".join(fixed_lines))
-
-    @classmethod
-    def from_fchk(cls, filepath):
-        
-        # Apply fix
-        fixed_file_stream = MoleculeData.fix_fchk_format(filepath)
-        # 1. load data with cclib 
-        data = ccread(fixed_file_stream)
-        
-        # 2. manually build PySCF molecule
-        mol = gto.Mole()
-        # Atoms from cclib (atomnos = atomic number, atomcoords in Angström)
-        mol.atom = [[data.atomnos[i], data.atomcoords[-1][i]] for i in range(data.natom)]
-        
-        mol.basis = data.metadata.get('basis_set')
-
-        mol.charge = data.charge
-        mol.spin = data.mult - 1
-        
-        mol.cart = True 
-        mol.build()
-
-        n_ao_fchk = data.mocoeffs[0].shape[1]
-        
-        if mol.nao != n_ao_fchk:
-            mol.cart = False
-            mol.build()
-            if mol.nao != n_ao_fchk:
-                print(f"KRITISCH: Basis-Mismatch! PySCF AOs: {mol.nao}, FCHK AOs: {n_ao_fchk}")
-
-        # 4. Data Extraction (Alpha/Beta Handling)
-        is_uhf = len(data.homos) == 2
-        if is_uhf:
-            mo_coeff = [m.T for m in data.mocoeffs] # Transpose for (AO, MO)
-            mo_energy = data.moenergies
-            # Generate Occupation
-            mo_occ = [np.zeros(len(e)) for e in mo_energy]
-            mo_occ[0][:data.homos[0]+1] = 1.0
-            mo_occ[1][:data.homos[1]+1] = 1.0
-            orb_labels = [[f"Alpha MO {i}" for i in range(len(mo_energy[0]))],
-                        [f"Beta MO {i}" for i in range(len(mo_energy[1]))]]
-        else:
-            mo_coeff = data.mocoeffs[0].T
-            mo_energy = data.moenergies[0]
-            mo_occ = np.zeros(len(mo_energy))
-            mo_occ[:data.homos[0]+1] = 2.0
-            orb_labels = [f"MO {i}" for i in range(len(mo_energy))]
-
-        return cls(
-            name=os.path.basename(filepath),
-            atom_points=data.atomcoords[-1],
-            atom_types=data.atomnos.tolist(),
-            type="molden",  #fchk
-            mol=mol,
-            mo_energy=mo_energy,
-            mo_coeff=mo_coeff,
-            mo_occ=mo_occ,
-            orb_labels=orb_labels,
-            spin=mol.spin
-        )
-
-from modules.gui_ui import Ui_MainWindow # import gui_ui.py
-class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
-    def __init__(self):
-        super().__init__()
-
-        # pyside6-uic gui.ui -o gui_ui.py
-        self.setupUi(self)
+        #Load the UI Page
+        uic.loadUi('./main_window.ui', self)
+        self.setWindowTitle("OrbVista Sandbox")
         self.menuBar().setNativeMenuBar(False)
 
         # 2. Create PyVista Plotter 
         self.plotter = QtInteractor(self.plot_widget) 
         self.plotter.set_background("#19135BED")
         self.plotter.add_axes()
+        self.plotter.theme.font.color = "#888888"
         
         # 3. Embed the plotter into the container layout.
         # Missing layout for vtk_container in the Designer:
@@ -450,12 +124,79 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
             self.plot_widget.layout().addWidget(self.plotter.interactor)
         self.plotter.enable_depth_peeling(number_of_peels=4, occlusion_ratio=0.0)
         # prepare for color picking (right-click) and initialize
+        self.plotter.interactor.mouseDoubleClickEvent = self._on_qt_double_click
+        
+        self.plotter.iren.add_observer("RightButtonPressEvent", self._on_right_click)
+        self.plotter.iren.add_observer("MouseMoveEvent", self._on_mouse_move)
+        
         self.orb_mesh = []
         self.color_pos = "#E24040B1"
         self.color_neg = "#26BBD269"
         self.plotter.iren.add_observer("RightButtonPressEvent", self._on_right_click)
         self.plotter.picker = vtk.vtkPropPicker() 
         self.ESP_mesh = None
+       
+        # Zwingt den PyVista-Interactor, ALLE wichtigen Tasten (inkl. Enter/Space/Escape) an Qt weiterzureichen
+        self.plotter.iren.add_observer("KeyPressEvent", lambda interactor, event: self.keyPressEvent(QtGui.QKeyEvent(
+            QtCore.QEvent.Type.KeyPress, 
+            QtCore.Qt.Key_Return if interactor.GetKeySym() in ['Return', 'KP_Enter', 'space'] else (
+                QtCore.Qt.Key_Escape if interactor.GetKeySym() == 'Escape' else (
+                    ord(interactor.GetKeySym()[0].upper()) if interactor.GetKeySym() else 0
+                )
+            ), 
+            QtCore.Qt.KeyboardModifier.NoModifier,
+            interactor.GetKeySym() if interactor.GetKeySym() else ""
+        )))
+        self.plotter.picker = vtk.vtkPropPicker() 
+        # mesh picker
+        self.plotter.enable_mesh_picking(
+                callback=lambda mesh: self.on_atom_picked(mesh),
+                show_message=False,
+                show = False,
+                left_clicking=True # Atom picking (masking) by left click
+            )
+
+        # Energy Profile / Step Selection
+        self.profile_widgets = [self.profile_view]
+        self.profile_canvases = [] # 0 = "profile view"
+        # 2. 2D-Profile (Matplotlib)
+        for widget in self.profile_widgets:
+            canvas = MplCanvas(widget)
+
+            ax = canvas.axes
+            # Y-axis:  offset
+            y_fmt = ScalarFormatter(useOffset=True)
+            y_fmt.set_scientific(True)
+            y_fmt.set_powerlimits((0, 0)) 
+            ax.yaxis.set_major_formatter(y_fmt)
+            
+            # X-axis: no offset
+            x_fmt = ScalarFormatter(useOffset=False)
+            x_fmt.set_scientific(False)
+            ax.xaxis.set_major_formatter(x_fmt)
+
+            if widget.layout() is None:
+                layout = QtWidgets.QVBoxLayout(widget)
+                layout.setContentsMargins(5, 5, 5, 5) 
+                widget.setLayout(layout)
+            widget.layout().addWidget(canvas)
+            canvas.mpl_connect('pick_event', self.on_step_picked)
+            self.profile_canvases.append(canvas)
+        
+        for canvas in self.profile_canvases:
+            canvas.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+            canvas.customContextMenuRequested.connect(self.show_2d_menu)
+        #self.canvas = self.profile_canvases
+        self.pl1 = [[] for _ in range(len(self.profile_widgets))]
+        self.canvas = self.profile_canvases
+        # play energy profile
+        self.is_playing_0 = False
+        self.animation_timer_0 = QtCore.QTimer()
+        self.animation_timer_0.timeout.connect(self.next_animation_frame_0)
+
+        self.next_step.clicked.connect(self.next_animation_frame_0)
+        self.prev_step.clicked.connect(self.prev_animation_frame_0)
+
         #colorbox
         self.colorbox.setItemDelegate(ColormapDelegate(self.colorbox))
         # read all cmaps and hand over to list
@@ -463,71 +204,11 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
         #w/o reverse:
         cmap_list=[name for name in colormaps if not name.endswith('_r')]
         cmap_list.sort()
-        #self.colorbox.addItems(["viridis", "plasma", "inferno", "magma", "cividis"])
+        
         self.colorbox.addItems(cmap_list)
         self.colorbox.currentTextChanged.connect(self.color_changed)
         self.color = "rainbow"
         self.colorbox.setCurrentText(self.color)
-
-        self.progressBar.setTextVisible(True)
-        self.progressBar.setAlignment(Qt.AlignCenter)
-
-        #Event connector
-        self.actionQuit.triggered.connect(QApplication.instance().quit)
-        
-        self.actionLoad_MO_cube.triggered.connect(self.load_mo_cube)
-        self.actionLoad_Dens_cube.triggered.connect(self.load_dens_cube)
-        
-        self.actionLoad_gpaw_band_cube.triggered.connect(self.load_gpaw_band_cube)
-        self.actionLoad_gpaw_dens_cube.triggered.connect(self.load_gpaw_dens_cube)
-        self.actionLoad_gpaw_esp_cube.triggered.connect(self.load_gpaw_esp_cube)
-        
-        self.actionLoad_ESP_cube.triggered.connect(self.load_esp_cube)
-        self.actionLoad_molden_file.triggered.connect(self.load_molden)
-        self.actionLoad_fchk_file.triggered.connect(self.load_fchk)
-        
-        self.action_draw_mo_cube.triggered.connect(self.draw_mo_cube)
-        self.action_draw_esp_cube.triggered.connect(self.draw_esp_cube)
-
-        self.action_draw_mo_molden.triggered.connect(self.draw_mo_molden)
-        self.action_draw_esp_molden.triggered.connect(self.draw_esp_molden)
-        self.action_draw_dens_molden.triggered.connect(self.draw_dens_molden)
-        self.action_draw_spin_dens.triggered.connect(self.draw_spin_dens)
-        self.action_draw_spin_mapped.triggered.connect(self.draw_spin_mapped)
-
-        self.actionSave_Image.triggered.connect(self.save_image)
-        self.action_export_povray.triggered.connect(self.export_povray)
-        self.action_export_blender.triggered.connect(self.export_blender)
-        self.action_export_Cube.triggered.connect(self.export_cube)
-        self.action_export_esp_cube.triggered.connect(self.export_esp_cube)
-
-        self.actionHelp.triggered.connect(self.show_help)
-        self.actionCredits.triggered.connect(self.credits)
-
-        self.abort.clicked.connect(self.abort_esp)
-
-        self.grid_settings.clicked.connect(self.show_grid_settings)
-
-        #file_list
-        self.file_list.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.list_model = QStringListModel()
-        self.file_list.setModel(self.list_model)
-        self.file_list.clicked.connect(self.file_select)
-        self.file_list.doubleClicked.connect(self.remove_item)
-        #mo_list
-        self.mo_list_model = QStringListModel()
-        self.mo_list.setModel(self.mo_list_model)
-        #mo_list_beta
-        self.mo_list_beta_model = QStringListModel()
-        self.mo_list_beta.setModel(self.mo_list_beta_model)
-        #
-        self.mo_views = [self.mo_list, self.mo_list_beta]
-        self.mo_models = [self.mo_list_model,self.mo_list_beta_model]
-        for view in self.mo_views:
-            view.setFont(QtGui.QFont("Courier New", 9))
-
-        self.dataset_dict = {} # initialize dictionary for molecule files
-
         self.sargs = dict(    #s scale_bar properties
             title="ESP (Hartree)",
             title_font_size=18,
@@ -541,70 +222,259 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
             position_y=0.25,     # starts at 25% Height
             vertical=True               # Optional: vertical orientation
         )
-        
-        self.cpk_colors = defaultdict(lambda: "magenta")
-        self.cpk_colors.update({
-            1: "white",  #H
-            5: "pink",  #B
-            6: "gray",   #C
-            7: "blue",   #N
-            8: "red",    #O
-            9: "orange",  #F
-            11: "#DEE219B0", #Na
-            14: "darkgrey", #Si
-            12: "darkgreen", #Mg
-            15: "brown",  #P
-            16: "yellow", #S
-            17: "green",  #Cl
-            26: "darkorange", #Fe
-            24: "darkcyan",    # Cr (Chromium)
-            27: "royalblue",   # Co (Cobalt)
-            28: "silver",      # Ni (Nickel)
-            29: "chocolate",   # Cu (Copper)
-            40: "cadetblue",   # Zr (Zirconium)
-            44: "teal",        # Ru (Ruthenium)
-            45: "deeppink",    # Rh (Rhodium) 
-            74: "#0B0846CD", #Tungsten (W)
-            78: "lightgrey",    # Pt (Platinum)
-            35: "darkred",   #Br
-            53: "darkviolet" # I
-        })
-        # Bond Parameters
-        self.cov_radii = {
-        1: 0.31,   # H
-        5: 0.82,   # B
-        6: 0.76,   # C
-        7: 0.71,   # N
-        8: 0.66,   # O
-        9: 0.57,   # F
-        14: 1.11,  # Si
-        15: 1.06,  # P
-        16: 1.05,  # S
-        17: 1.02,  # Cl
-        35: 1.20,  # Br
-        53: 1.39,  # I
-        24: 1.39,  # Cr
-        27: 1.26,  # Co
-        28: 1.21,  # Ni
-        29: 1.32,  # Cu
-        40: 1.48,  # Zr
-        44: 1.26,  # Ru
-        45: 1.35,  # Rh
-        78: 1.28   # Pt
-        }
-        # Standard Radius for unknown elements
-        self.default_radius = 1.0
-
         #check scalar bar
         self.check_scalar_bar.stateChanged.connect(self.scalar_bar)
 
-        #Grid Variables
+        # second colorbox for NICS !CONSOLIDATE!
+        self.c_map = "jet"
+        self.opacity = 0.6
+        cmaps = ["jet", "brg", "bwr", "gnuplot", "viridis", "plasma"]
+        self.cmap_box.addItems(cmaps)
+        self.cmap_box.setCurrentText(self.c_map)
+        self.opacity_box.setValue(self.opacity)
+        self.cmap_box.currentTextChanged.connect(self.cmap_changed)
+        self.opacity_box.valueChanged.connect(self.opacity_changed)
+        ######
+        self.progressBar.setTextVisible(True)
+        self.progressBar.setAlignment(Qt.AlignCenter)
+
+        self.file_view.setSelectionMode(QtWidgets.QAbstractItemView.MultiSelection)
+        self.list_model = QStringListModel()
+        self.file_view.setModel(self.list_model)
+        self.file_view.clicked.connect(self.file_select)
+        self.file_view.doubleClicked.connect(self.remove_item)
+        # right-click menu
+        self.file_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.file_view.customContextMenuRequested.connect(self.show_context_menu)
+        #freq_view
+        self.freq_view.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
+        self.freq_model = QStringListModel()
+        self.freq_view.setModel(self.freq_model)
+        self.freq_view.clicked.connect(self.freq_select)
+        #mo_list
+        self.mo_list_model = QStringListModel()
+        self.mo_list.setModel(self.mo_list_model)
+        #mo_list_beta
+        self.mo_list_beta_model = QStringListModel()
+        self.mo_list_beta.setModel(self.mo_list_beta_model)
+        #
+        self.mo_views = [self.mo_list, self.mo_list_beta]
+        self.mo_models = [self.mo_list_model,self.mo_list_beta_model]
+        for view in self.mo_views:
+            view.setFont(QtGui.QFont("Courier New", 9))
+
+        #Event connector
+        self.actionsave_session.triggered.connect(self.save_session)
+        self.actionload_session.triggered.connect(self.load_session)
+        self.actionopen_DB.triggered.connect(self.open_db) ####
+        self.actionQuit.triggered.connect(QApplication.instance().quit)
+        
+        self.actionread_xyz.triggered.connect(self.read_xyz)
+        self.actionread_z_ma.triggered.connect(self.read_zma)
+        self.actionread_log.triggered.connect(self.read_log)
+        self.actionLoad_MO_cube.triggered.connect(self.load_mo_cube)
+        self.actionLoad_Dens_cube.triggered.connect(self.load_dens_cube)
+        
+        self.actionLoad_gpaw_band_cube.triggered.connect(self.load_gpaw_band_cube)
+        self.actionLoad_gpaw_dens_cube.triggered.connect(self.load_gpaw_dens_cube)
+        self.actionLoad_gpaw_esp_cube.triggered.connect(self.load_gpaw_esp_cube)
+        
+        self.actionLoad_ESP_cube.triggered.connect(self.load_esp_cube)
+        self.actionLoad_molden_file.triggered.connect(self.load_molden)
+        self.actionLoad_fchk_file.triggered.connect(self.load_fchk)
+        
+        self.action_draw_mo_cube.triggered.connect(self.draw_mo_cube)
+        self.action_draw_esp_cube.triggered.connect(self.draw_esp_cube)
+        
+        self.action_draw_mo_molden.triggered.connect(self.draw_mo_molden)
+        self.action_draw_esp_molden.triggered.connect(self.draw_esp_molden)
+        self.action_draw_dens_molden.triggered.connect(self.draw_dens_molden)
+        self.action_draw_spin_dens.triggered.connect(self.draw_spin_dens)
+        self.action_draw_spin_mapped.triggered.connect(self.draw_spin_mapped)
+        
+        self.actionSave_Image.triggered.connect(self.save_image)
+        self.action_export_povray.triggered.connect(self.export_povray)
+        self.action_export_blender.triggered.connect(self.export_blender)
+        self.action_export_Cube.triggered.connect(self.export_cube)
+        self.action_export_esp_cube.triggered.connect(self.export_esp_cube)
+        
+        self.actionHelp.triggered.connect(self.show_help)
+        self.actionCredits.triggered.connect(self.credits)
+
+        self.save_xyz.triggered.connect(self.save_xyz_clicked)
+        self.save_mopac.triggered.connect(self.save_mopac_clicked)
+        self.action2d_slicing.triggered.connect(self.open_2d_slicing)
+        self.actionNEB_Tool.triggered.connect(self.neb_tool)
+
+        self.abort.clicked.connect(self.abort_esp)
+
+        self.clear.clicked.connect(self.clear_clicked)
+        self.new_molecule.clicked.connect(self.new_molecule_clicked)
+
+        self.toggle_play.clicked.connect(self.toggle)
+        self.change_atom.clicked.connect(self.change_atom_clicked)
+        self.delete_atom.clicked.connect(self.delete_atom_clicked)
+        self.add_atom.clicked.connect(self.add_atom_clicked)
+        self.add_group.clicked.connect(self.add_group_clicked)
+        self.repl_frag.clicked.connect(self.repl_frag_clicked)
+
+        self.edit_z_ma.clicked.connect(self.edit_z_ma_clicked)
+        self.re_order_z_ma.clicked.connect(self.re_order_z_ma_clicked)
+        self.show_atm_no.toggled.connect(self.show_atm_no_toggled)
+
+        ## NICS
+        self.nics_plane.clicked.connect(self.plane_clicked)
+        self.bounding_box.toggled.connect(self.bounding_box_changed)
+        self.nics_ellipsoid_shell.clicked.connect(self.ellipsoid_shell_clicked)
+        self.nics_volume_grid.clicked.connect(self.volume_grid_clicked)
+        self.nics_add_plane.clicked.connect(self.add_plane_clicked)
+        self.nics_add_pts.clicked.connect(self.add_pts_clicked)
+        self.nics_reset_plane.clicked.connect(self.reset_plane_clicked)
+        self.clear_bqs.clicked.connect(self.clear_bqs_clicked)
+        ## NICS Plot
+        self.show_bq = True
+        self.show_atoms = True
+        self.hide_bq.toggled.connect(self.hide_bq_changed)
+        self.hide_atoms.toggled.connect(self.hide_atoms_changed)
+        self.plot_nics.clicked.connect(self.plot_nics_clicked)
+
+        ## Input Editor
+        self.gen_input.clicked.connect(self.gen_input_clicked)
+        software=["ORCA", "NWChem", "Psi4 (Input File)", "Psi4 (Python API)", "MOPAC"]
+        job_type=["opt", "freq", "ts", "opt/freq", "irc", "neb", "nics"]
+        method=["HF", "UHF", "ROHF", "B3LYP","PBE0","PBE", "GFN-xTB", "AM1", "PM7", "INDO"]
+        basis=["", "def2-SVP", "def2-TZVP", "6-31G", "6-31+G*"]
+        self.software_select.addItems(software)
+        self.job_type_select.addItems(job_type)
+        self.method_select.addItems(method)
+        self.basis_select.addItems(basis)
+
+        # T-Mode Bidirectional Input
+        self.lineEdit_2.textChanged.connect(self.lineEdit_2_changed)
+        self.lineEdit_2.setVisible(False)
+        self.geo_label.setVisible(False)
+
+        # Atom box:
+        # 1. Data structure
+        structured_elements = {
+            "--- Common Elements ---": ["H", "C", "N", "O", "S", "P"],
+            "--- Special Atoms ---":   [("Gh", "Ghost Atom"), ("Da", "Dummy"), ("X", "Dummy"), ("Bq", "NICS default")],
+            "--- Period 1 ---":        ["He"], # H in Common
+            "--- Period 2 ---":        ["Li", "Be", "B", "F", "Ne"], # C, N, O in Common
+            "--- Period 3 ---":        ["Na", "Mg", "Al", "Si", "Cl", "Ar"], # P, S in Common
+            "--- Period 4 ---":        ["K", "Ca", "Sc", "Ti", "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn", "Ga", "Ge", "As", "Se", "Br", "Kr"],
+            "--- Period 5 ---":        ["Rb", "Sr", "Y", "Zr", "Nb", "Mo", "Tc", "Ru", "Rh", "Pd", "Ag", "Cd", "In", "Sn", "Sb", "Te", "I", "Xe"],
+            "--- Period 6 ---":        ["Cs", "Ba", "La", "Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er", "Tm", "Yb", "Lu", "Hf", "Ta", "W", "Re", "Os", "Ir", "Pt", "Au", "Hg", "Tl", "Pb", "Bi", "Po", "At", "Rn"],
+            "--- Period 7 ---":        ["Fr", "Ra", "Ac", "Th", "Pa", "U"]
+        }
+
+        # 2. Populate Box and disable separators
+        for title, elements in structured_elements.items():
+            # add separator headline
+            self.atom_box.addItem(title)
+            
+            # disable headline in Qt-Menu
+            last_index = self.atom_box.count() - 1
+            self.atom_box.model().item(last_index).setEnabled(False)
+            
+            # add elements (per period)
+            for item in elements:
+                if isinstance(item, tuple):
+                    # item is Tupel (symbol and description)
+                    symbol, description = item
+                    display_text = f"{symbol} ({description})"
+                else:
+                    # item is only symbol
+                    symbol = item
+                    display_text = item
+                
+                # display text for user, invisible 'symbol' as user_data
+                self.atom_box.addItem(display_text, userData=symbol)
+
+        # set default 'H'
+        self.atom_box.setCurrentText("H")
+
+        # Fragment box / Template Logic
+        # 'self.bd_box'  Use of templates in molecule editor
+        self.database_names = []
+        self.database_list = {} # for main GUI, source for self.fragment_dict
+        self.fragment_dict = {}
+        self.db_box.currentTextChanged.connect(self.db_box_changed)
+        # Now we can populate the ComboBox in the UI with the dictionary keys!
+        # get default fragment database (from modules/class_frag_data.py)
+        self.fragment_dict = initialize_fragment_database()
+        self.database_list["default"] = DB_dict(
+            name = "default",
+            dict = self.fragment_dict.copy(),
+            path="",
+        )
+        self.database_names.append("default")
+        self.db_box.addItem("default")
+        # load all .obd files in the modules directory
+        dir = Path("./modules")
+        files = [str(file.resolve()) for file in dir.rglob("*.obd")] #'rglob' = recursive glob
+        self.open_frag_db(files)  # Load all .obd files in the modules directory
+        # set default database as the current selection in the ComboBox
+        self.db_box.setCurrentText("default")
+        # 'self.select_db' Fragment/Template Editor
+        self.save_to_db.clicked.connect(self.save_to_db_clicked)
+        self.create_new_db.clicked.connect(self.create_new_db_clicked)
+        self.open_db_processing.clicked.connect(self.open_db_processing_clicked) # open for processing
+        self.delete_item.clicked.connect(self.delete_item_clicked)
+        self.select_db.currentTextChanged.connect(self.select_db_changed)
+        self.select_item.currentTextChanged.connect(self.select_item_changed)
+        self.temp_names = []
+        self.temp_list = {}
+        self.temp_dict = {}
+
+        self.ir_dialog = None
+        ## Initialization of variables
+        self.dataset_dict = {} # initialize dictionary for molecule files
+        
+        self.highlight_ids=[]
+        self.rosa_highlight_ids=[]
+        self.green_highlight_ids=[]
+        self.cyan_highlight_ids=[]
+        
+        self.reordering_active = False
+        
+        # Transformation status for the state machine
+        self.transform_mode = None  # Possible values are 'T' (Transform) or 'M' (Move)
+        self.axis_lock = None      # Can be 'X', 'Y', 'Z' or None (free)
+        
+        # Storage for the initial coordinates when the key is pressed
+        self.initial_points = None
+        self.mouse_start_pos = None
+         
+        # === GRID VARIABLES INITIALIZATION ===
         self.nx = self.ny = self.nz = 50
-        self.padding = 4
+        self.padding = 4.0  # Float for QDoubleSpinBox
         self.iso_value = 0.02
         self.iso_value_m = 0.002
 
-#  ----  General Procedures  -------
+        # === UPDATE SPINBOXES WITH INITIAL VALUES ===
+        # Doing this in __init__ overrides Qt Designer defaults and guarantees 
+        # that the GUI and the Python code start with identical values!
+        self.spin_nx.setValue(self.nx)
+        self.spin_ny.setValue(self.ny)
+        self.spin_nz.setValue(self.nz)
+        
+        self.spin_padding.setValue(self.padding)
+        self.spin_iso.setValue(self.iso_value)
+        self.spin_iso_m.setValue(self.iso_value_m)
+
+        # === CONNECT SPINBOXES DIRECTLY TO VARIABLES USING LAMBDAS ===
+        # 1. Integers (nx, ny, nz) using QSpinBox
+        self.spin_nx.valueChanged.connect(lambda val: setattr(self, 'nx', val))
+        self.spin_ny.valueChanged.connect(lambda val: setattr(self, 'ny', val))
+        self.spin_nz.valueChanged.connect(lambda val: setattr(self, 'nz', val))
+        
+        # 2. Doubles (padding, iso-values) using QDoubleSpinBox
+        self.spin_padding.valueChanged.connect(lambda val: setattr(self, 'padding', val))
+        self.spin_iso.valueChanged.connect(lambda val: setattr(self, 'iso_value', val))
+        self.spin_iso_m.valueChanged.connect(lambda val: setattr(self, 'iso_value_m', val))
+
+    #  ----  General Procedures  -------
     def prep_esp(self,v_min,v_max,esp_mesh,act_scalars, scalar_title="ESP (Hartree)"):
         self.input_v_min.setEnabled(True)
         self.input_v_max.setEnabled(True)
@@ -639,113 +509,16 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
             "opacity":opac,
             "smooth_shading":True
             }
-        dynamic_sargs = self.sargs.copy()
-        dynamic_sargs["title"] = scalar_title
+        self.sargs["title"] = scalar_title
 
         if self.check_scalar_bar.isChecked():
-            mesh_args["scalar_bar_args"] = dynamic_sargs
+            mesh_args["scalar_bar_args"] = self.sargs
             mesh_args["show_scalar_bar"] = True
         else:
             mesh_args["show_scalar_bar"] = False
         return mesh_args
 
-    def show_help(self):
-        if not hasattr(self, 'help_win'):
-            self.help_win = HelpWindow(self)
-        self.help_win.show()
-        self.help_win.raise_()
-
-    def credits(self):
-        if not hasattr(self, 'credits_win'):
-            self.credits_win = CreditsWindow(self)
-        self.credits_win.show()
-        self.credits_win.raise_()
-
-    def show_grid_settings(self):
-        # current values in main app are handed over to grid_settings dialog
-        dialog = GridSettingsDialog(self, self.nx, self.ny, self.nz, self.padding, self.iso_value, self.iso_value_m)
-        # User clicks 'Apply':
-        if dialog.exec_() == QtWidgets.QDialog.Accepted:
-            new_data = dialog.get_values()
-            if new_data:
-                # new values are handed over to main app
-                self.nx, self.ny, self.nz, self.padding, self.iso_value, self.iso_value_m = new_data
-   
-# change color by right click
-    def _on_right_click(self, interactor=None, event=None):
-        # 1. Set Zoom Factor to 0 
-        # Disables right-click zoom (two-finger gesture).
-        style = self.plotter.iren.get_interactor_style()
-        if hasattr(style, 'SetDollyMotionFactor'):
-            style.SetDollyMotionFactor(0.0)
-        
-        self.plotter.iren.terminate_app()
-        
-        # 2. Picking
-        click_pos = self.plotter.iren.get_event_position()
-        self.plotter.picker.PickProp(click_pos[0], click_pos[1], self.plotter.renderer)
-        picked_actor = self.plotter.picker.GetActor()
-        
-        # 3. Show Dialog
-        if picked_actor is not None and hasattr(picked_actor, "_is_orbital"):
-            self._change_orbital_color(picked_actor)
-        else:
-            self._change_background_color()
-
-    def _finalize_ui(self):
-        """Macht die GUI wieder ansprechbar."""
-        self.plotter.render()
-        self.activateWindow()
-        self.plotter.setFocus()
-
-    def _open_color_dialog(self, initial_color, title, target_type, actor=None):
-        """Zentrale Methode zum Öffnen des nicht-modalen Dialogs."""
-        # safe target; either background or orbital-mesh
-        self._color_target = {"type": target_type, "actor": actor}
-        
-        dialog = QColorDialog(QColor(initial_color), self)
-        dialog.setWindowTitle(title)
-        
-        # The 'colorSelected' signal fires when the user clicks OK.
-        dialog.colorSelected.connect(self._apply_selected_color)
-        # GUI reactivation after closing (regardless of OK or Cancel).
-        dialog.finished.connect(self._finalize_ui)
-        
-        dialog.show() # Non-modal: Prevents macOS from hanging.
-
-    def _apply_selected_color(self, color):
-        """Called when a color is selected in the dialog."""
-        if not color.isValid():
-            return    
-        new_hex = color.name()
-        new_rgb = color.getRgbF()[:3]
-        if self._color_target["type"] == "orbital":
-            actor = self._color_target["actor"]
-            # 1. Set color on the actor.
-            actor.GetProperty().SetColor(new_rgb)
-            # 2. Store in class variables for re-plot/export.
-            idx = getattr(actor, "_orbital_index", None)
-            if idx == 0: self.color_pos = new_hex
-            elif idx == 1: self.color_neg = new_hex
-            # 3. Store in the mesh field for POV-Ray.
-            try:
-                actor.GetMapper().GetInput().field_data["chosen_color"] = [new_hex]
-            except: pass
-        elif self._color_target["type"] == "background":
-            self.plotter.set_background(new_hex)
-        self.plotter.render()
-
-    def _change_orbital_color(self, actor):
-        rgb = actor.GetProperty().GetColor()
-        initial_color = QColor.fromRgbF(*rgb).name()
-        self._open_color_dialog(initial_color, "Select Orbital Color", "orbital", actor)
-
-    def _change_background_color(self):
-        bg_color = pv.Color(self.plotter.background_color).name
-        self._open_color_dialog(bg_color, "Select Background Color", "background")
-# end color change by right click
-
-# change cmap for esp
+    # change cmap for esp
     def color_changed(self,value):  # cmap for esp
         self.color=value
         if self.ESP_mesh is not None:
@@ -764,7 +537,7 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
             self.plotter.add_scalar_bar(mapper=self.ESP_mesh.mapper, **self.sargs)
             self.plotter.render()
        
-# turn scalar_bar on/off
+    # turn scalar_bar on/off
     def scalar_bar(self,state):  
         showit = (state==0)
         try:
@@ -776,7 +549,652 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
         except:
             None
 
-# ----  LOAD FILES ------
+    def show_help(self):
+        if not hasattr(self, 'help_win'):
+            self.help_win = HelpWindow(self)
+        self.help_win.show()
+        self.help_win.raise_()
+
+    def credits(self):
+        if not hasattr(self, 'credits_win'):
+            self.credits_win = CreditsWindow(self)
+        self.credits_win.show()
+        self.credits_win.raise_()
+
+    # change color by right click
+    def _on_right_click(self, interactor=None, event=None):
+        # 1. Disables right-click zoom
+        style = self.plotter.iren.get_interactor_style()
+        if hasattr(style, 'SetDollyMotionFactor'):
+            style.SetDollyMotionFactor(0.0)
+        
+        self.plotter.iren.terminate_app()
+        
+        # 2. CORRECTION: We query the exact pressed keyboard symbol.
+        # This works perfectly across all operating systems!
+        native_interactor = self.plotter.iren.interactor
+        key_sym = native_interactor.GetKeySym().lower() if native_interactor.GetKeySym() else ""
+        
+        # Check the switch: Is the key 'q' active?
+        is_q_active = (key_sym == 'q')
+
+        click_pos = self.plotter.iren.get_event_position()
+        
+        # =====================================================================
+        # Branch 1: Q key is active -> Atom Picking & Context Menu
+        # =====================================================================
+        if is_q_active:
+            
+            # FIX: We unpack the click_pos tuple into x and y for the VTK C++ engine!
+            self.plotter.picker.PickProp(click_pos[0], click_pos[1], self.plotter.renderer)
+            picked_actor = self.plotter.picker.GetActor()
+            world_pos = np.array(self.plotter.picker.GetPickPosition())[:3]
+            
+            # =====================================================================
+            # FIX FOR EMPTY SPACE: Convert 2D pixels into real 3D world coordinates!
+            # =====================================================================
+            if np.all(world_pos == 0.0):
+                focal_point = np.array(self.plotter.camera.focal_point)
+                
+                coordinate = vtk.vtkCoordinate()
+                coordinate.SetCoordinateSystemToDisplay()
+                # FIX: SetValue also requires three separate numbers here (x, y, z)
+                coordinate.SetValue(click_pos[0], click_pos[1], 0.0) 
+                
+                raw_world = coordinate.GetComputedWorldValue(self.plotter.renderer)
+                computed_3d = np.array(raw_world)[:3]
+                
+                camera_pos = np.array(self.plotter.camera.position)
+                cam_dir = focal_point - camera_pos
+                cam_dir_norm = cam_dir / np.linalg.norm(cam_dir)
+                
+                distance_to_plane = np.dot(focal_point - camera_pos, cam_dir_norm)
+                
+                ray_dir = computed_3d - camera_pos
+                ray_dir_norm = ray_dir / np.linalg.norm(ray_dir)
+                
+                proj_distance = distance_to_plane / np.dot(ray_dir_norm, cam_dir_norm)
+                world_pos = camera_pos + ray_dir_norm * proj_distance
+
+            
+            # If VTK hit a real atom (an actor), we determine its index
+            picked_atom_idx = None
+            if picked_actor is not None:
+                # We determine the index using your working Euclidean distance check
+                # (analogous to your on_atom_picked logic)
+                all_coords = self.data_.atom_points[self.id]
+                if len(all_coords) > 0:
+                    diffs = all_coords - world_pos
+                    dists_sq = np.sum(diffs**2, axis=1)
+                    min_idx = np.argmin(dists_sq)
+                    # Safety check: only if the click was close enough to the sphere (e.g. < 0.6 Å)
+                    if np.sqrt(dists_sq[min_idx]) < 0.6:
+                        picked_atom_idx = min_idx
+
+            # Create and style the Qt context menu (matching your elegant dark theme)
+            menu = QMenu(self)
+            menu.setStyleSheet(
+                "QMenu { background-color: #19135B; color: white; border: 1px solid #3b82f6; font-weight: bold; } "
+                "QMenu::item:selected { background-color: #3b82f6; color: white; }"
+            )
+            
+            if picked_atom_idx is not None:
+                # Scenario A: An atom was hit
+                # We temporarily force this atom to be the primary selection in self.highlight_ids
+                self.highlight_ids = [picked_atom_idx]
+                
+                action_add = menu.addAction(f"Add Atom to this center ({self.atom_box.currentText()})")
+                action_group = menu.addAction(f"Add Group here ({self.frag_box.currentText()})")
+                action_frag = menu.addAction(f"Replace with Fragment ({self.frag_box.currentText()})")
+                menu.addSeparator()
+                # Offer two options for changing the atom: one that adapts bonds and one that only changes the element type
+                action_change_adapt = menu.addAction(f"Change & Adapt Bond to ({self.atom_box.currentText()})")
+                action_change_only = menu.addAction(f"Change Element Type Only to ({self.atom_box.currentText()})")
+                menu.addSeparator()
+                action_del = menu.addAction("Delete this Atom")
+                
+                # Display the menu at the exact cursor position on the screen
+                selected_action = menu.exec(QCursor.pos())
+                
+                if selected_action == action_add: self.add_atom_clicked()
+                elif selected_action == action_group: self.add_group_clicked()
+                elif selected_action == action_change_adapt: self.change_atom_clicked() # Original
+                elif selected_action == action_change_only: self.change_atom_type_only() # Neu!
+                elif selected_action == action_frag: self.repl_frag_clicked()
+                elif selected_action == action_del: self.delete_atom_clicked()
+            else:
+                # Scenario B: NO ATOM WAS HIT (Empty Space)
+                self.highlight_ids = []
+                
+                action_add_empty = menu.addAction(f"Spawn Atom at Click Position ({self.atom_box.currentText()})")
+                action_group_empty = menu.addAction(f"Spawn Group at Click Position ({self.frag_box.currentText()})")
+                
+                selected_action = menu.exec(QCursor.pos())
+                
+                if selected_action in [action_add_empty, action_group_empty]:
+                    # Clever trick: if world_pos is invalid through empty space (0,0,0),
+                    # we use world_pos as the (0,0,0) fallback; otherwise, we use the click plane.
+                    # To avoid duplicating the code in your add methods, we briefly manipulate
+                    # your existing empty-space logic so that it uses world_pos instead of hard-coded (0,0,0):
+                    if selected_action == action_add_empty:
+                        # Call your add_atom_clicked logic for empty space
+                        # (make sure your method there uses world_pos if defined)
+                        self._spawn_atom_at_coordinates(world_pos, self.atom_box.currentText())
+                    elif selected_action == action_group_empty:
+                        self._spawn_group_at_coordinates(world_pos, self.frag_box.currentText())
+
+            # --- CORRECTION: REMOVE ROTATION BLOCKADE ---
+            # We force VTK to restore focus and the event loop immediately after the Qt menu closes 
+            # and restart it immediately! This resolves the mouse blockade.
+            
+            # =====================================================================
+            # FIX: CLEAR GHOST KEY & REMOVE ROTATION BLOCKADE
+            # =====================================================================
+            # 1. We force VTK to clear the stuck 'Q' completely from the buffer!
+            # This way, the next normal right-click immediately knows no Q key is being held.
+            if hasattr(native_interactor, 'SetKeySym'):
+                native_interactor.SetKeySym("")
+            
+           # 2. THE CRITICAL FIX: We emit the official release signal!
+            # This simulates the user releasing the right mouse button for VTK.
+            # This makes the internal state machine exit the zoom mode (dolly) immediately.
+            if hasattr(self.plotter.iren, 'RightButtonReleaseEvent'):
+                self.plotter.iren.RightButtonReleaseEvent()
+            
+            # 3. Force the interactor style back to its default state as well
+            iren_style = self.plotter.iren.get_interactor_style()
+            if iren_style is not None:
+                if hasattr(iren_style, 'EndDolly'):
+                    iren_style.EndDolly()
+                if hasattr(iren_style, 'EndInteraction'):
+                    iren_style.EndInteraction()
+            
+            self.plotter.iren.initialize()
+            self.plotter.render()
+            self.activateWindow()
+            self.plotter.setFocus()
+            return
+
+        # =====================================================================
+        # Branch 2: Q key is NOT active -> Regular Color Picking
+        # =====================================================================
+        # We perform the regular color picking you wanted
+        self.plotter.picker.PickProp(click_pos[0], click_pos[1], self.plotter.renderer)
+        picked_actor = self.plotter.picker.GetActor()
+        
+        # If an orbital mesh (actor) is hit, change the color; otherwise, change the background
+        if picked_actor is not None and hasattr(picked_actor, 'GetProperty'):
+            # If it is an orbital (you can filter it by attributes)
+            if getattr(picked_actor, "_orbital_index", None) is not None:
+                self._change_orbital_color(picked_actor)
+                return
+                
+        # Fallback: change the background color (with your working timer pause!)
+        self._change_background_color()
+
+    def _open_color_dialog(self, initial_color, title, target_type, actor=None):
+        """Central method for opening the non-modal dialog."""
+        self._color_target = {"type": target_type, "actor": actor}
+        
+        # We store the selected color temporarily
+        self._temp_selected_color = None 
+        
+        dialog = QColorDialog(QColor(initial_color), self)
+        dialog.setWindowTitle(title)
+        
+        # CHANGE: We only remember the color if OK is clicked
+        dialog.colorSelected.connect(self._store_selected_color)
+        
+        # At the end (whether OK or Cancel was chosen), we clean up the UI 
+        # and start the follow-up dialogs there
+        dialog.finished.connect(self._finalize_ui)
+        
+        dialog.show()
+
+    def _store_selected_color(self, color):
+        """Temporarily stores the selected color while the dialog remains open."""
+        if color.isValid():
+            self._temp_selected_color = color
+
+    def _finalize_ui(self):
+        """Restores GUI responsiveness and processes follow-up dialogs with a short delay."""
+        # IMPORTANT: We use a 50 ms single-shot timer.
+        # This gives Qt time to destroy the old dialog cleanly in the background,
+        # before the code for the next dialog (QMessageBox / ColorDialog) runs.
+        if self._temp_selected_color is not None:
+            # We pass the function as a lambda without executing it directly
+            QtCore.QTimer.singleShot(50, lambda: self._apply_selected_color(self._temp_selected_color))
+        else:
+            # If canceled, refresh the UI immediately
+            self.plotter.render()
+            self.activateWindow()
+            self.plotter.setFocus()
+
+    def _apply_selected_color(self, color):
+        """Executes the actual color change after dialog 1 is closed."""
+        new_hex = color.name()
+        new_rgb = color.getRgbF()[:3]
+        
+        if self._color_target["type"] == "orbital":
+            actor = self._color_target["actor"]
+            actor.GetProperty().SetColor(new_rgb)
+            idx = getattr(actor, "_orbital_index", None)
+            if idx == 0: self.color_pos = new_hex
+            elif idx == 1: self.color_neg = new_hex
+            try:
+                actor.GetMapper().GetInput().field_data["chosen_color"] = [new_hex]
+            except: pass
+            
+        elif self._color_target["type"] == "background":
+            msg = QMessageBox(self)
+            msg.setWindowTitle("Background Style")
+            msg.setText("Select second color for gradient?")
+            msg.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+            msg.setDefaultButton(QMessageBox.No)
+            
+            if msg.exec() == QMessageBox.Yes:
+                # Nothing blocks here anymore, because the 50 ms timer already cleaned up the UI!
+                color_top = QColorDialog.getColor(QColor("white"), self, "Select top color for gradient")
+                if color_top.isValid():
+                    self.plotter.set_background(new_hex, top=color_top.name())
+            else:
+                self.plotter.set_background(new_hex)
+        
+        # Reset for the next click and reactivate the UI
+        self._temp_selected_color = None
+        self.plotter.render()
+        self.activateWindow()
+        self.plotter.setFocus()
+    
+    def _change_orbital_color(self, actor):
+        rgb = actor.GetProperty().GetColor()
+        initial_color = QColor.fromRgbF(*rgb).name()
+        self._open_color_dialog(initial_color, "Select Orbital Color", "orbital", actor)
+    
+    def _change_background_color(self):
+        bg_color = pv.Color(self.plotter.background_color).name
+        self._open_color_dialog(bg_color, "Select Background Color", "background")
+# end color change by right click
+
+##### Mpl 2D Rightclick Menu ####
+## Step-View (Energy Profile, IR Spectrum) Right-Click Menu
+    def show_2d_menu(self, position, active_canvas=None):
+        """
+        Called when the user right-clicks on the 2D plotter.
+        """
+        if active_canvas is not None:
+            canvas = active_canvas
+            plot_type = "ir"
+        else:
+            canvas = self.profile_canvases[0]
+            plot_type = "energy"
+
+        if canvas is None:
+            return
+            
+        menu = QtWidgets.QMenu(self)
+
+        # 1. Defined menu structure (easy to extend)
+        actions = {
+            "Save Image": self.handle_save_image,
+            "Copy Image": self.handle_copy_image,
+            "Save Data": self.handle_save_data,
+            "Copy Data": self.handle_copy_data,
+            "Change Background": self.handle_change_bgr,
+            "Change Line Color": self.handle_change_line,
+        }
+
+        # 2. Add actions dynamically
+        for label, function_ref in actions.items():
+            action = menu.addAction(label)
+            # FIX: We now pass the live canvas object and the type string instead of an index!
+            action.triggered.connect(lambda _, f=function_ref, c=canvas, t=plot_type: f(c, t))
+
+        # 3. CORRECTION: Show the menu at the exact global mouse position
+        global_pos = canvas.mapToGlobal(position)
+        menu.exec(global_pos)
+
+    def handle_save_image(self, canvas, plot_type):
+        path, _ = QFileDialog.getSaveFileName(None, "Save Image", "image", "Image (*.png)")
+        if path:
+            # FIX: We save directly from the passed canvas object! Works for main UI and Dialogs seamlessly.
+            canvas.axes.figure.savefig(path)
+            
+            # Use the descriptive string for your status line feedback
+            if plot_type == "energy":
+                self.lineEdit.setText(f"Energy profile saved, {os.path.basename(path)}")
+            elif plot_type == "ir":
+                self.lineEdit.setText(f"IR Spectrum saved, {os.path.basename(path)}")
+
+    def handle_copy_image(self, canvas, plot_type):
+        # save the figure to a bytes buffer in PNG format
+        buffer = io.BytesIO()
+        canvas.figure.savefig(buffer, format='png', bbox_inches='tight')
+        
+        # In QImage umwandeln und in Clipboard laden
+        image = QtGui.QImage.fromData(buffer.getvalue())
+        QtWidgets.QApplication.clipboard().setImage(image)
+        if plot_type == "energy":
+            self.lineEdit.setText(f"Energy profile image copied to clipboard")
+        elif plot_type == "ir":
+            self.lineEdit.setText(f"IR Spectrum image copied to clipboard")
+
+    def handle_save_data(self, canvas, plot_type):
+        # Suggest a dynamic filename based on the dataset
+        default_name = f"{self.data_.name}_energy.txt" if plot_type == 'energy' else f"{self.data_.name}_ftir.txt"
+        
+        path, _ = QFileDialog.getSaveFileName(None, "Save Data", default_name, "Data Files (*.txt *.dat);;All Files (*)")
+        if not path:
+            return
+
+        if plot_type == 'energy': # Energy profile
+            if self.data_ is None: 
+                return
+            
+            with open(path, 'w') as f:
+                try:
+                    # Comment line for metadata
+                    f.write(f"# Energy Profile | File Name: {self.data_.name}\n")
+                    # Header aligned perfectly to the right across the columns
+                    f.write(f"{'Step':>6}\t{'Energy (au)':>18}\n")
+                    
+                    for i, energy in enumerate(self.data_.energies):
+                        if energy is not None:
+                            f.write(f"{i:6d}\t{energy:18.10f}\n")
+                        else:
+                            f.write(f"{i:6d}\t{'None':>18}\n")
+                            
+                    self.lineEdit.setText(f"Energy profile saved to: {os.path.basename(path)}")
+                except Exception as e:
+                    print(f"Error writing energy profile: {e}")
+
+        elif plot_type == 'ir': # FTIR Spectrum
+            x, y, x_mode, y_mode, gamma, w_gauss = self.ir_dialog.get_ftir_data()
+
+            y_unit = 'km/mol' if y_mode == "Absorbance" else ''
+            # CORRECTION: Plain optical cm^-1 instead of LaTeX syntax for text files
+            x_unit = 'cm^-1' if x_mode == "Wavenumber" else 'µm'
+            
+            with open(path, 'w') as f:
+                try:
+                    # Metadaten-Zeile als sauberer Kommentar
+                    f.write(f"# FWHM: {gamma} | Voigt (G/L): {w_gauss} | File Name: {self.data_.name}\n")
+                    
+                    head_x = f"{x_mode} ({x_unit})"
+                    head_y = f"{y_mode} ({y_unit})"
+                    f.write(f"{head_x:>15}\t{head_y:>18}\n")
+                    
+                    for i in range(len(x)):
+                        f.write(f"{x[i]:15.4f}\t{y[i]:18.6f}\n")
+                        
+                    self.lineEdit.setText(f"FTIR Spectrum saved to: {os.path.basename(path)}")
+                except Exception as e:
+                    print(f"Error writing FTIR spectrum: {e}")
+
+    def handle_copy_data(self, canvas, plot_type):
+        if plot_type == 'energy': # Energy Profile
+            # Perfectly aligned header (width 6 for the index, 18 for the energy)
+            lines = [f"{'i':>6}\t{'Energy (au)':>18}"]
+            for i, energy in enumerate(self.data_.energies):
+                if energy is not None:
+                    # Correct alignment: i right-aligned (6 characters), energy as float (18 characters, 10 decimal places)
+                    lines.append(f"{i:6d}\t{energy:18.10f}")
+                else:
+                    lines.append(f"{i:6d}\t{'None':>18}")
+                    
+            output = "\n".join(lines)
+            pyperclip.copy(output)
+            self.lineEdit.setText(f"{self.data_.name} profile copied to clipboard")
+            
+        elif plot_type == 'ir': # FTIR Spectrum
+            x, y, x_mode, y_mode, gamma, w_gauss = self.ir_dialog.get_ftir_data()
+            
+            y_unit = 'km/mol' if y_mode == "Absorbance" else ''
+            x_unit = 'cm^-1' if x_mode == "Wavenumber" else 'µm'
+            
+            # Header 1: metadata
+            lines = [f"# FWHM: {gamma} | Voigt (G/L): {w_gauss} | File: {self.data_.name}"]
+            
+            # Header 2: column headings perfectly aligned to the widths (15 characters for X, 18 for Y)
+            head_x = f"{x_mode} ({x_unit})"
+            head_y = f"{y_mode} ({y_unit})"
+            lines.append(f"{head_x:>15}\t{head_y:>18}")
+            
+            # Datenzeilen ausrichten
+            for i in range(len(x)):
+                # X value (15 characters wide, 4 decimal places)
+                # Y value (18 characters wide, 6 decimal places)
+                lines.append(f"{x[i]:15.4f}\t{y[i]:18.6f}")
+                
+            output = "\n".join(lines)
+            pyperclip.copy(output)
+            self.lineEdit.setText(f"FTIR Spectrum {self.data_.name} copied to clipboard")
+
+    def handle_change_bgr(self, canvas, plot_type):
+        color = QColorDialog.getColor(QColor("white"), self, "Select color")
+        if color.isValid():
+            ax = canvas.axes
+            text_color = "black" if self.is_color_light(color) else "white"
+
+            # 1. Set the background colors for the figure and plotting area
+            canvas.figure.set_facecolor(color.name())
+            ax.set_facecolor(color.name())
+        
+            # 2. Recolor ticks and axis numbers
+            ax.tick_params(colors=text_color, which='both')
+        
+            # 3. CORRECTION: Explicitly recolor axis labels (X and Y)
+            ax.xaxis.label.set_color(text_color)
+            ax.yaxis.label.set_color(text_color)
+        
+            # 4. CORRECTION: Explicitly recolor the title
+            ax.title.set_color(text_color)
+        
+            # Y-Offset (z.B. wissenschaftliche Notation 1e-5)
+            ax.yaxis.get_offset_text().set_color(text_color)
+        
+            # Frame (Rahmenlinien des Plots)
+            for spine in ax.spines.values():
+                spine.set_edgecolor(text_color)
+        
+            # 5. CORRECTION: Adjust grid lines to match the color scheme
+            # For a light background, we use a subtle dark gray with transparency,
+            # for a dark background, we use the reliable white.
+            grid_color = "black" if text_color == "black" else "white"
+            ax.grid(True, linestyle="--", alpha=0.15, color=grid_color)
+
+            canvas.draw()
+
+    def handle_change_line(self, canvas, plot_type):
+        # We retrieve the current color as the default value if one is already set
+        current_color = getattr(self, 'ftir_line_color', "#FF2600EA")
+        
+        color = QColorDialog.getColor(QColor(current_color), self, "Select Curve/Line Color")
+        if color.isValid():
+            ax = canvas.axes
+
+            if plot_type == 'ir': 
+                # 1. CORRECTION: Anchor the color rigidly in the class memory!
+                self.ftir_line_color = color.name()
+                
+                # 2. Recolor the current line in the window immediately
+                if ax.lines:
+                    for line in ax.lines:
+                        line.set_color(self.ftir_line_color)
+            elif plot_type == 'energy':
+                if ax.lines:
+                    for line in ax.lines:
+                        line.set_color(color.name())
+            
+            canvas.draw()
+            self.lineEdit.setText("Plot line color updated successfully.")
+
+### Analysis ###
+###### 2D Slicing ######
+    def open_2d_slicing(self):
+        if not hasattr(self, 'data_') or self.data_ is None or self.data_ == [] or len(self.data_.atom_types[self.id])<2:
+            return  # Absolute failsafe: there is no molecule loaded!
+
+        j = self.id  # only current step
+        atm_types = self.data_.atom_types[j]
+        atm_points = self.data_.atom_points[j]
+
+        if self.data_.type == 'nics':
+            tenso_list = self.data_.tensor_list
+            nics_iso = self.data_.nics_iso
+        else: 
+            tenso_list = []
+            nics_iso = []
+
+        dialog = two_d_slicing(self, atm_types, atm_points, tenso_list, nics_iso)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.fine_plane = dialog.fine_plane
+            self.min = dialog.m_in
+            self.max = dialog.m_ax 
+            self.scalar_title = dialog.scalar_title
+            self.c_map = dialog.c_map
+            self.opacity = dialog.opacity
+
+        else:
+            return
+        
+        self.plotter.add_mesh(
+            self.fine_plane, 
+            scalars=self.scalar_title, 
+            cmap=self.c_map, 
+            clim=[self.min,self.max ],
+            opacity=self.opacity,
+            smooth_shading=True,
+            show_scalar_bar=True,
+            name="nics_surface_mesh" # Prevent duplicate names in the plotter
+        )
+
+#### NEB Tool ######
+    def neb_tool(self):
+
+        if not hasattr(self, 'data_') or self.data_ is None or self.data_ == [] or len(self.data_.atom_types[self.id])<2:
+            id = 0 
+            name = ""
+        else:  #current file:
+            id = self.id  # only current step
+            name = self.data_.name
+
+        dialog = NEB_Tool(self, name, id)
+        result = dialog.exec()
+                
+        # CASE A: The user has edited the data and pressed APPLY
+        if result == QtWidgets.QDialog.DialogCode.Accepted:
+            return  
+
+### Import and File Management
+    def set_file_focus(self, key):
+        start_index = self.list_model.index(0,0)
+        matching_indices = self.list_model.match(
+            start_index, 
+            Qt.ItemDataRole.DisplayRole, 
+            key, 
+            1, 
+            Qt.MatchFlag.MatchExactly
+        )
+        if matching_indices:
+            idx = matching_indices[0]
+            selection_model = self.file_view.selectionModel()
+            selection_model.select(idx, selection_model.SelectionFlag.ClearAndSelect)
+            selection_model.setCurrentIndex(idx, selection_model.SelectionFlag.Current)
+            self.file_select(idx)
+
+    def read_xyz(self):
+        filters = "Trajectory files (*.xyz *.fxyz *.bxyz);; All Files (*.*)"
+        files, _ = QtWidgets.QFileDialog.getOpenFileNames(
+        self, "Load Trajectory", "", filters)
+        if files:
+            current=self.list_model.stringList()
+            for name in files:
+                fname=os.path.basename(name)
+                if fname not in current:
+                    new_data = MoleculeData.from_xyz(name)
+                    self.dataset_dict[fname]=new_data
+                    current.append(fname)
+            self.list_model.setStringList(current)
+            # set file_view focus on last imported file
+            key = os.path.basename(files[-1])
+            self.set_file_focus(key)
+
+    def read_zma(self):
+        filters = "Z-Matrix files (*.mop *.zma);; All Files (*.*)"
+        files, _ = QtWidgets.QFileDialog.getOpenFileNames(
+        self, "Load Z-Matrix", "", filters)
+        if files:
+            current=self.list_model.stringList()
+            for name in files:
+                fname=os.path.basename(name)
+                if fname not in current:
+                    new_data = MoleculeData.from_zma(name)
+                    self.dataset_dict[fname]=new_data
+                    current.append(fname)
+            self.list_model.setStringList(current)
+            # set file_view focus on last imported file
+            key = os.path.basename(files[-1])
+            self.set_file_focus(key)
+
+    def read_log(self):
+        filters = "QC Output files (*.log *.out *.arc);; All Files (*.*)"
+        files, _ = QtWidgets.QFileDialog.getOpenFileNames(self, "Load QC Output", "", filters)
+        
+        if files:
+            current = self.list_model.stringList()
+            for filepath in files:
+                fname = os.path.basename(filepath)
+                
+                # Retrieve your newly created MoleculeData object
+                raw_data = MoleculeData.from_log(filepath)
+                if not raw_data:
+                    continue
+                
+                # HERE IS THE CHECK: Is the 'type' field a list?
+                if isinstance(raw_data.type, list):
+                    base = raw_data.name[0]
+                    # unwrap the two levels (Index 0 = opt, Index 1 = freq)
+                    # 1. building opt_obj and naming it
+                    opt_obj = MoleculeData(
+                        name=f"{base}_opt",
+                        type=raw_data.type[0],
+                        atom_types=raw_data.atom_types[0],
+                        atom_points=raw_data.atom_points[0],
+                        energies=raw_data.energies[0]
+                    )
+                    
+                    # 2. building freq_obj and naming it
+                    freq_obj = MoleculeData(
+                        name=f"{base}_freq",
+                        type=raw_data.type[1],
+                        atom_types=raw_data.atom_types[1],
+                        atom_points=raw_data.atom_points[1],
+                        frequencies=raw_data.frequencies[1],
+                        modes=raw_data.modes[1],
+                        types=raw_data.types[1],
+                        points=raw_data.points[1],
+                        energies=[raw_data.energies[1]],
+                        en=[raw_data.en[1]],  # As a list for trajectory compatibility
+                        intensities=[raw_data.intensities[1]]
+                    )
+                    # Feed both separately into your dictionary and the list model
+                    for obj in [opt_obj, freq_obj]:
+                        if obj.name not in current:
+                            self.dataset_dict[obj.name] = obj
+                            current.append(obj.name)
+                
+                # normal case: single type (opt, freq, nics, etc.)
+                else:
+                    if fname not in current:
+                        self.dataset_dict[fname] = raw_data
+                        current.append(fname)
+                        
+            self.list_model.setStringList(current)  
+            # set file_view focus on last imported file
+            key = os.path.basename(files[-1])
+            self.set_file_focus(key)
+
     def load_mo_cube(self):
         files, _ = QtWidgets.QFileDialog.getOpenFileNames(
         self, "Load MO Cube", "", "output file (*.cube)")
@@ -894,59 +1312,3954 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
                         print(f"Fehler bei {fname}:{e}")
             self.list_model.setStringList(current)
 
-# ---- SELECT FILES -----
-    def file_select(self,index): #click on imported file in "file_list"
-        select = index.data()
+    def remove_item(self,index): # double click on file in "file_view"
+            if not index.isValid():
+                return
+            item_name= index.data()
+            if self.data_.name == item_name:
+                self.highlight_ids = []
+                self.rosa_highlight_ids = []
+                self.freq_model.setStringList([]) # empty frequency list
+                self.mo_list_model.setStringList([]) # empty MO list
+                self.mo_list_beta_model.setStringList([]) # empty MO list
+                self.input_v_min.setText("")
+                self.input_v_max.setText("")
+                # 1. 3D-Plotter (Atome) leeren
+                self.plotter.clear_actors()
+                
+                # 2. empty the 2D profile canvas (energy profile or IR spectrum)
+                self.profile_canvases[0].axes.clear()
+                self.profile_canvases[0].draw()
+                #close potentially open IR Spec Dialog
+                if self.ir_dialog is not None:
+                    try:
+                        self.ir_dialog.close() # Schließt das Fenster und triggert das Löschen
+                    except RuntimeError:
+                        pass # Falls es bereits im Hintergrund gelöscht wurde
+                    self.ir_dialog = None
+                
+                # 3. Reset the GUI labels and input fields
+                self.label.setText("No selection")
+                self.lineEdit.setText("")
+                self.data_ = []
+                self.id = []
+            if item_name in self.dataset_dict:
+                del self.dataset_dict[item_name]
+            self.file_view.model().removeRow(index.row())
+
+    def is_color_light(self, qcolor):
+        # Retrieve RGB values (0-255)
+        r, g, b = qcolor.red(), qcolor.green(), qcolor.blue()
+        
+        # HSP luminance formula (accounts for human perception)
+        # Values > 127.5 are considered "light"
+        brightness = (0.299 * r + 0.587 * g + 0.114 * b)
+        return brightness > 127.5
+
+    def _reset_dialog_variable(self):
+        """Verhindert, dass Python auf ein bereits gelöschtes C++-Objekt verweist."""
+        self.ir_dialog = None
+
+    def file_select(self, index):
+        self.highlight_ids = []
+        self.rosa_highlight_ids = []
+        self.freq_model.setStringList([]) # reset frequency list
+        self.reset_bounding_plane_preview()
+
+        self.orb_mesh = None
+        self.mesh_args = []
+        self.ESP_mesh = None
+        self.current_mode = ''
+
         self.input_v_min.setText("")
         self.input_v_max.setText("")
         self.mo_list_model.setStringList([]) # delete MO list
         self.mo_list_beta_model.setStringList([]) # delete beta MO list
-        try:
-            data_ = self.dataset_dict.get(select)
-            self.plotter.clear_actors() # clear PyVista Plotter 
-            if data_.type != "molden":  #cube file
-                visual_objects = draw_mol(data_.atom_points, data_.atom_types, 
-                                      self.cpk_colors,self.cov_radii, self.default_radius)
-                for mesh, args in visual_objects:
-                    self.plotter.add_mesh(mesh, smooth_shading=True, **args)
-            else:  #molden file
-                if data_:
-                    visual_objects = draw_mol(data_.atom_points, data_.atom_types, 
-                                      self.cpk_colors,self.cov_radii, self.default_radius)
-                    for mesh, args in visual_objects:
-                        self.plotter.add_mesh(mesh, smooth_shading=True, **args)
-                    is_unrestricted = isinstance(data_.mo_energy[0],(list, tuple, np.ndarray))
-                    if is_unrestricted:  # UKS/UHF
-                        energy_sets = data_.mo_energy
-                        occ_sets = data_.mo_occ
-                    else: # closed shell
-                        energy_sets = [data_.mo_energy]
-                        occ_sets = [data_.mo_occ]
-                    for j in range(len(energy_sets)):
-                        energies = energy_sets[j]
-                        occs = occ_sets[j]
-                        orbital_strings = []
-                        for i in range(len(energies)):
-                            e = energies[i]
-                            occ = occs[i]
-                            # Formatting: Index (3 digits), Energy (8.4f), Occupation (1.1f)
-                            label = f"{i:3d}: {e:8.4f} Ha (Occ: {occ:1.1f})"
-                            orbital_strings.append(label)
-                        self.mo_models[j].setStringList(orbital_strings)
-        except:
-            None
-    
-    def remove_item(self,index): # double click on file in "file_list"
+
+        #close potentially open IR Spec Dialog
+        if self.ir_dialog is not None:
+            try:
+                self.ir_dialog.close() # Schließt das Fenster und triggert das Löschen
+            except RuntimeError:
+                pass # Falls es bereits im Hintergrund gelöscht wurde
+            self.ir_dialog = None
+
+        self.fine_plane = self.scalar_title = self.min = self.max = None
+ 
+        selection = self.file_view.selectionModel().selectedIndexes()
+        # two files selected: check if they are a valid cube pair (dens + esp)
+        if len(selection) == 2:
+            print("Two files selected, checking for valid cube pair...")
+            items = [index.data() for index in selection]
+            data_1 = self.dataset_dict.get(items[0])
+            data_2 = self.dataset_dict.get(items[1])
+            
+            # check for valid cube pair: one must be density, the other ESP
+            allowed_dens = {"dens_cube", "gpaw_dens_cube"}
+            allowed_esp = {"esp_cube", "gpaw_esp_cube"}
+            gpaw = {"gpaw_dens_cube", "gpaw_esp_cube"}
+            
+            if (data_1.type in allowed_dens or data_2.type in allowed_dens) and \
+            (data_1.type in allowed_esp or data_2.type in allowed_esp):
+                
+                # indepent of order, dens cube is always data_1, esp cube is always data_2
+                dens_data = data_1 if data_1.type in allowed_dens else data_2
+                esp_data = data_1 if data_1.type in allowed_esp else data_2
+                
+                # Link data
+                self.data_ = dens_data
+                self.data_.esp_link = esp_data
+                self.data_.type = 'combined_esp'  # new type for combined visualization
+                if data_1.type in gpaw or data_2.type in gpaw:
+                    self.data_.is_gpaw = True
+
+                self.id = 0
+                self.init(self.data_)
+                #self.draw_esp_cube()  # Direkt unsere neue Zeichenroutine aufrufen
+        
+        else: # one file selected
+            select = index.data()
+            self.data_ = self.dataset_dict.get(select)
+
+        if self.data_ is None: return
+
+        # reset profile view
+        canvas = self.profile_canvases[0]
+        ax = canvas.axes
+        canvas.figure.set_facecolor('#19135B')
+        ax.set_facecolor('#19135B')
+        # reset input window
+        self.software_select.setCurrentText("ORCA")
+        self.job_type_select.setCurrentText("opt")
+        self.method_select.setCurrentText("HF")
+        self.basis_select.setCurrentText("")
+        self.charge.setValue(0)
+        self.mem_edit.setText("2000")
+        self.n_proc.setValue(8)
+        # IR Spec.     
+        if self.data_.type == 'freq':
+            self.ftir_line_color = "#FF2600EA" # reset
+            # Create and launch the separate, safe IR window 
+            # We pass references to your existing menus and pick-handlers!
+            self.ir_dialog = IRSpecDialog(
+                parent=self, 
+                data_object=self.data_, 
+                context_menu_handler=self.show_2d_menu, 
+                pick_handler=self.on_step_picked
+            )
+
+            # Registriere ein Lambda-Event, das die Variable wieder auf None setzt,
+            # falls der Nutzer das Fenster manuell über das "X" schließt
+            self.ir_dialog.destroyed.connect(self._reset_dialog_variable)
+            
+            # Open as non-modal window so the user can look at both 3D view and spectrum!
+            self.ir_dialog.show()
+            
+            # Safely ensure PyVista mouse coordinates stay active
+            self.mouse_start_pos = None
+            if hasattr(self, 'plotter'):
+                self.plotter.interactor.setFocus()
+        
+        # Case 1: Optimization or Trajectory File
+        if self.data_.type in {'opt', 'xyz', 'new', 'new_unsaved'}:
+            self.id = 0
+            self.init(self.data_)
+            self.plot_picked(self.data_, 0)
+            self.lineEdit.setText(f"Loaded OPT trajectory: {len(self.data_.atom_points)} optimization steps.")
+
+        # Case 2: Frequency File
+        elif self.data_.type == 'freq':
+            freq = self.data_.frequencies
+            intensities = self.data_.intensities
+            if isinstance(intensities, list) and len(intensities) > 0:
+                if isinstance(intensities[0], list):
+                    intensities = intensities[0]
+            # Frequency files show equilibrium geometry by default 
+            self.id = 0
+            self.init(self.data_)
+            self.plot_picked(self.data_, 0)
+            self.lineEdit.setText("Loaded FREQ file. Select a vibration mode below.")
+
+            # In both cases, we automatically populate your 'Select Freq' list in the interface!
+            f_list = []
+            for i, f in enumerate(freq):
+                inst = intensities[i] if i < len(intensities) else 0.0
+                label = f"mode {i:2d}: {f:7.1f} cm⁻¹ Int.: {inst:4.1f} km/mol"
+                f_list.append(label)
+            self.freq_model.setStringList(f_list)
+
+        # Case 3: NICS
+        elif self.data_.type == 'nics':
+            self.id = 0
+            self.init(self.data_)
+            self.plot_picked(self.data_, 0)
+            self.lineEdit.setText(f"NICS File loaded")
+
+        # Case 4: Cube Files (MO, Density, ESP, GPAW)
+        elif self.data_.type in {'mo_cube', 'dens_cube', 'esp_cube', 'gpaw_band_cube', 'gpaw_dens_cube', 'gpaw_esp_cube'}:
+            self.id = 0
+            self.init(self.data_)
+            self.plot_picked(self.data_, 0)
+            self.lineEdit.setText(f"Cube File loaded: {self.data_.type}")
+
+        # Case 5: molden or fchk files
+        elif self.data_.type == 'molden':
+            self.id = 0
+            self.init(self.data_)
+            self.plot_picked(self.data_, 0)
+            self.lineEdit.setText(f"{self.data_.type.upper()} File loaded")
+
+            is_unrestricted = isinstance(self.data_.mo_energy[0],(list, tuple, np.ndarray))
+            if is_unrestricted:  # UKS/UHF
+                energy_sets = self.data_.mo_energy
+                occ_sets = self.data_.mo_occ
+            else: # closed shell
+                energy_sets = [self.data_.mo_energy]
+                occ_sets = [self.data_.mo_occ]
+            for j in range(len(energy_sets)):
+                energies = energy_sets[j]
+                occs = occ_sets[j]
+                orbital_strings = []
+                for i in range(len(energies)):
+                    e = energies[i]
+                    occ = occs[i]
+                    # Formatting: Index (3 digits), Energy (8.4f), Occupation (1.1f)
+                    label = f"{i:3d}: {e:8.4f} Ha (Occ: {occ:1.1f})"
+                    orbital_strings.append(label)
+                self.mo_models[j].setStringList(orbital_strings)
+
+    def show_context_menu(self, position):
+        # determine which item was right-clicked
+        index = self.file_view.indexAt(position)
+        
+        # dont show menu if no valid item was clicked
         if not index.isValid():
             return
-        item_name= index.data()
-        if item_name in self.dataset_dict:
-            del self.dataset_dict[item_name]
-        self.file_list.model().removeRow(index.row())
-        # 1. Clear everything and reset labels.
+            
+        # 4. create the context menu and add actions
+        menu = QMenu(self)
+        copy_xyz_action = menu.addAction("XYZ: Copy last step to clipboard")
+        copy_zma_action = menu.addAction("Z-Matrix: Copy last step to clipboard")
+
+        # Open the menu at the current mouse position (global)
+        # mapToGlobal converts the ListView coordinates to screen coordinates
+        action = menu.exec(self.file_view.mapToGlobal(position))
+
+        # IMPORTANT: If the user closes the menu by clicking elsewhere
+        if action is None:
+            # We still need to restore the original selection,
+            # because the right-click has already visually moved the bar!
+            self.restore_original_selection()
+            return
+        
+        # Read the dataset from the model (returns the text/path)
+        item_data = index.data(Qt.ItemDataRole.DisplayRole)
+        j = -1 # last point
+        temp_data = self.dataset_dict.get(item_data)
+
+        # safe guard: if the dataset is None, we do nothing
+        if not temp_data:
+            return
+        
+        n_atoms = len(temp_data.atom_types[j])
+        xyz_block = []
+        # loop through each atom and format the XYZ string
+        for i in range(n_atoms):
+            atom_coord = temp_data.atom_points[j][i]
+            at_num = temp_data.atom_types[j][i]
+            symbol = Z_TO_SYMBOL.get(at_num, "X") # 'X' Fallback
+            xyz_block.append(f"{symbol:2} {atom_coord[0]:12.8f} {atom_coord[1]:12.8f} {atom_coord[2]:12.8f}\n")
+        full_xyz_string = "".join(xyz_block)
+        
+        # 5. Execute the action when "Copy" is selected
+        if action == copy_xyz_action:
+            pyperclip.copy(full_xyz_string)
+            self.lineEdit.setText(f"Last Step of {temp_data.name} copy as xyz to clipboard")
+        elif action == copy_zma_action:
+            z_mat = xyz_to_mopac_zmat(full_xyz_string, header=False)
+            if isinstance(z_mat, list):
+                z_mat_string = "\n".join(z_mat)
+            else:
+                z_mat_string = z_mat
+            pyperclip.copy(z_mat_string)
+            self.lineEdit.setText(f"Last Step of {temp_data.name} copy as Z-Matrix to clipboard")
+        # Code zur Wiederherstellung der Auswahl aufrufen
+        self.restore_original_selection()
+
+    def restore_original_selection(self):
+        # Reset to original selection
+        found_indexes = self.file_view.model().match(
+        self.file_view.model().index(0, 0),  # starting index (first row, first column)
+        Qt.ItemDataRole.DisplayRole,         # searching in the display role
+        self.data_.name,                          # searching for the current dataset name
+        1,                                   # Only 1 match required
+        Qt.MatchFlag.MatchExactly            # Exact match
+        )
+        
+        if found_indexes:
+            target_index = found_indexes[0]    
+            # Reset the internal focus pointer
+            self.file_view.setCurrentIndex(target_index)
+            # Reset the blue selection bar in the GUI
+            self.file_view.selectionModel().select(
+                target_index, 
+                QItemSelectionModel.SelectionFlag.ClearAndSelect
+            )
+        
+    def freq_select(self,index):
+        base_geometry = self.data_.points
+        modes_dict = self.data_.modes
+      
+        n_mode = index.row()
+        
+        # By default, we select the first real vibration mode (index 6)
+        active_mode = n_mode if n_mode in modes_dict else list(modes_dict.keys())[0]
+
+        n_steps = 15
+        # Generate the artificial vibration trajectory (12 steps)
+        vib_trajectory = generate_vibration_trajectory(base_geometry, modes_dict[active_mode], steps=n_steps)
+
+        self.data_.atom_points = vib_trajectory
+
+        # copy static atom types from the original data
+        # as a NumPy array for each of the 12 vibration frames.
+        static_types = np.array(self.data_.types, dtype=int).flatten()
+        self.data_.atom_types = [np.copy(static_types) for _ in range(len(vib_trajectory))]
+        #self.data_.energies = np.zeros(len(self.data_.atom_types), dtype=float)
+        phase_array = np.linspace(0, 2 * np.pi, n_steps, endpoint=False)
+
+        base_en = self.data_.en[0] if isinstance(self.data_.en, (list, np.ndarray)) else self.data_.en
+        sinus_energies = base_en + np.sin(phase_array) * 0.5
+        #sinus_energies = self.data_.en + np.sin(phase_array) * 0.5
+        self.data_.energies = sinus_energies
+
+        self.init(self.data_)
+        self.plot_picked(self.data_, 0)
+
+    def init(self, data_):
+        n = len(data_.energies)
+        x = range(n)
+        y = data_.energies
+        self.energy_profile(x,y)
+        self.id = 0
+
+        formula, mult = self.gen_formula(self.data_.atom_types[self.id])
+        self.formula_label.setText(formula)
+        self.mult.setValue(mult)
+        self.reset_bounding_plane_preview()
+
+    def plot_picked(self, data_, idx):  # select point in Energy Profile
+        x = idx
+        y = data_.energies[idx]
+        self.draw_point(x, y, idx, data_)
+
+    def draw_point(self, x, y, id, data_):
+        self.update_point(x,y)
+        #self.highlight_ids = []
+        try:
+            plotter = self.plotter
+            plotter.clear_actors() # clear PyVista Plotter 
+            visual_objects = draw_mol(data_.atom_points[id], data_.atom_types[id])
+            for mesh, args in visual_objects:
+                    plotter.add_mesh(mesh, smooth_shading=True, **args)
+            plotter.render()
+
+        except Exception as e:
+            print(e)
+
+    def energy_profile(self,x,y,tab=0):
+        ax = self.profile_canvases[tab].axes 
+        canvas = self.profile_canvases[tab]
+        ax.clear()
+        ax.plot(x,y,'o', color='#00FFCC', markersize=4, picker=True, pickradius=5)
+        # keep offset (y-axis) consistent
+        bg_color_rgba = canvas.figure.get_facecolor()
+        current_qcolor = QColor.fromRgbF(*bg_color_rgba)
+        text_color = "black" if self.is_color_light(current_qcolor) else "white"
+        ax.yaxis.get_offset_text().set_color(text_color)
+
+        self.profile_canvases[tab].draw()
+
+    def update_point(self, x, y, tab=0):
+        # MatPlotLib Canvas (Energy Profile)
+        ax = self.profile_canvases[tab].axes
+        canvas = self.profile_canvases[tab]
+        # remove previous point (if available) 
+        if self.pl1[tab]:
+            try:
+                line = self.pl1[tab].pop(0) # Calls 2D Line Object
+                line.remove()               # deletes it from MatPlotLib Canvas
+            except (ValueError, IndexError, Exception):
+                pass
+        # Draw new point and save to self.pl1[tab]; tab - Plotter ID
+        new_point_list = ax.plot(x, y, 'o', color="#FF0000", markersize=6, zorder=5)
+        self.pl1[tab] = new_point_list 
+        # keep offset (y-axis) consistent
+        bg_color_rgba = canvas.figure.get_facecolor()
+        current_qcolor = QColor.fromRgbF(*bg_color_rgba)
+        text_color = "black" if self.is_color_light(current_qcolor) else "white"
+        ax.yaxis.get_offset_text().set_color(text_color)
+        # Refresh Plot Area
+        self.profile_canvases[tab].draw()
+
+    def on_step_picked(self, event):  # event procedure
+        #clicked_canvas = event.canvas
+        #tab = self.profile_canvases.index(clicked_canvas)
+        idx = event.ind[0]
+        self.highlight_ids = []
+        self.rosa_highlight_ids = []
+        self.id = idx
+        self.plot_picked(self.data_, idx)
+
+    def next_frame(self, idx, dir=1):  # used for Animation
+        if self.pl1[idx]:
+            # get_xdata() provides array, [0] retrieves first value
+            line = self.pl1[idx][0]
+            current_row = int(line.get_xdata()[0])
+        else:
+            current_row = 0
+        if not self.data_:
+            return
+        max_rows = len(self.data_.energies)
+        next_row = current_row + dir
+        # Infinite Loop:
+        if dir == 1:
+            if next_row >= max_rows:
+                next_row = 0  # End reached -> return to the start (0)
+        elif dir == -1:
+            if next_row < 0:
+                next_row = max_rows - 1  # from 0 to last index (max_rows - 1)
+        # =========================================================================
+        # index in energy list (Energy Profile) -> triggers on_step_selected
+        y = self.data_.energies[next_row]
+        self.draw_point(next_row, y, next_row, self.data_)
+
+    def toggle(self): # Play/Pause geo_plotter 
+        if not self.data_:
+            return
+        if self.is_playing_0:
+            self.animation_timer_0.stop()
+            self.is_playing_0 = False
+        else:
+            self.animation_timer_0.start(50)
+            self.is_playing_0 = True
+    def next_animation_frame_0(self):
+        self.next_frame(0)
+    def prev_animation_frame_0(self):
+            self.next_frame(0, dir=-1)
+
+#### Save xyz, mopac etc.
+    def save_xyz_clicked(self):
+        if self.data_ is None: return
+        name = self.data_.name
+        path, _ = QFileDialog.getSaveFileName(
+                    None, 
+                    "Export XYZ File", 
+                    f'{name}.xyz', 
+                    "XYZ (*.xyz)"
+                    )
+        if not path: # no file selected ("exit")
+            return
+        new_name=os.path.splitext(os.path.basename(path))[0]
+
+        #Update Dictionary
+        if name != new_name:
+            self.dataset_dict[new_name] = self.dataset_dict.pop(name)
+            self.data_.name = new_name
+        if hasattr(self, 'data_') and self.data_:
+            self.data_.name = new_name    
+        if self.data_.type == 'new_unsaved': 
+            self.dataset_dict[new_name].type = 'new'
+           
+        #Update ListBox
+        current_list = self.list_model.stringList()
+        if name in current_list:
+            l_idx = current_list.index(name)
+            current_list[l_idx] = new_name
+            self.list_model.setStringList(current_list)
+
+        #write xyz
+            j = self.id  # only current step
+            with open(path, 'w') as f:
+                try:
+                    n_atoms = len(self.data_.atom_types[j])
+                    f.write(f"{n_atoms}\n")
+                    energy = self.data_.energies[j] if self.data_.energies[j] is not None else 0.0
+                    f.write(f"Energy: {energy:16.10f}\n")
+                    for i in range(n_atoms):
+                        atom_coord = self.data_.atom_points[j][i]
+                        at_num = self.data_.atom_types[j][i]
+                        symbol = Z_TO_SYMBOL.get(at_num, "X") 
+                        f.write(f"{symbol:2} {atom_coord[0]:12.8f} {atom_coord[1]:12.8f} {atom_coord[2]:12.8f}\n")
+                except Exception as e:
+                    print(e)
+
+    def save_mopac_clicked(self):
+        if self.data_ is None: return
+        name = self.data_.name
+        path, _ = QFileDialog.getSaveFileName(
+                    None, 
+                    "Export MOPAC Z-Matrix", 
+                    f'{name}.mop', 
+                    "MOP (*.mop)"
+                    )
+        if not path: # no file selected ("exit")
+            return
+        new_name=os.path.splitext(os.path.basename(path))[0]
+
+        #Update Dictionary
+        if name != new_name:
+            self.dataset_dict[new_name] = self.dataset_dict.pop(name)
+            self.data_.name = new_name
+        if hasattr(self, 'data_') and self.data_:
+            self.data_.name = new_name    
+        if self.data_.type == 'new_unsaved': 
+            self.dataset_dict[new_name].type = 'new'
+        
+        #Update ListBox
+        current_list = self.list_model.stringList()
+        if name in current_list:
+            l_idx = current_list.index(name)
+            current_list[l_idx] = new_name
+            self.list_model.setStringList(current_list)
+
+        #write z-matrix
+        j = self.id  # only current step
+        num_atoms = len(self.data_.atom_types[j])
+        xyz = [
+            f"{num_atoms}\n",
+            f"Converted from {new_name}\n"
+        ]
+        for i in range(num_atoms):
+            atom_coord = self.data_.atom_points[j][i]
+            at_num = self.data_.atom_types[j][i]
+            symbol = Z_TO_SYMBOL.get(at_num, "X") 
+            temp = f"{symbol:2} {atom_coord[0]:12.8f} {atom_coord[1]:12.8f} {atom_coord[2]:12.8f}\n"
+            xyz.append(temp)
+        xyz_string = "".join(xyz)
+        z_matrix = xyz_to_mopac_zmat(xyz_string)
+        with open(path, 'w') as f:
+            f.write(z_matrix)
+
+#### Save and Load Session
+    def save_session(self):
+        import pickle
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save OrbVista Session", "my_session.obv", "OrbVista Session (*.obv)"
+        )
+        if not path:
+            return
+       
+        # 1. safely retrieve the active dataset name, handling cases where self.data_ may not exist
+        dataset = getattr(self, "data_", None)
+        active_dataset_name = getattr(dataset, "name", "") if dataset else ""
+
+        # 2. Build the session data dictionary with safe retrievals and conversions
+        session_data = {
+            "active_dataset": active_dataset_name,
+            "active_step": int(self.id) if hasattr(self, 'id') else 0,
+            "datasets": getattr(self, "dataset_dict", {}), 
+            
+            # Plotter state (if it exists)
+            "highlight_ids": getattr(self, "highlight_ids", []),
+            "rosa_highlight_ids": getattr(self, "rosa_highlight_ids", []),
+            
+            # Checkbox states (safe retrieval with hasattr)
+            "bounding_box": self.bounding_box.isChecked() if hasattr(self, 'bounding_box') else False,
+            "show_atm_no": self.show_atm_no.isChecked() if hasattr(self, 'show_atm_no') else False,
+            
+            # Conversion of control points to lists of floats for serialization
+            "global_control_pts": [
+                [float(coord) for coord in pt] for pt in getattr(self, "global_control_pts", []) or []
+            ],
+            "local_control_pts": [
+                [float(coord) for coord in pt] for pt in getattr(self, "local_control_pts", []) or []
+            ],
+        }
+     
+        try:
+            with open(path, 'wb') as f:
+                pickle.dump(session_data, f, protocol=pickle.HIGHEST_PROTOCOL)
+            self.lineEdit.setText(f"Session successfully saved to: {os.path.basename(path)}")
+        except Exception as e:
+            self.lineEdit.setText(f"Error saving session: {e}")
+
+    def load_session(self):
+        import pickle
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open OrbVista Session", "", "OrbVista Session (*.obv);;All Files (*.*)"
+        )
+        if not path:
+            return
+            
+        try:
+            with open(path, 'rb') as f:
+                session_data = pickle.load(f)
+                
+            # 1. retrieve the datasets dictionary from the session data (pickle dump)
+            self.dataset_dict = session_data.get("datasets", {})
+            
+            # 2. Extract the file list for the Qt list model
+            current = list(self.dataset_dict.keys())
+            self.list_model.setStringList(current) 
+
+            # 3. Restore the active state (which molecule was loaded? which step?)
+            active_name = session_data.get("active_dataset", "")
+            active_step = session_data.get("active_step", 0)
+            if active_name in self.dataset_dict:
+                self.data_ = self.dataset_dict[active_name]
+                id = min(active_step, len(self.data_.energies) - 1) if self.data_.energies else 0
+                self.set_file_focus(active_name)
+                self.plot_picked(self.data_, id)
+                self.id = id
+
+            # 1. read the GUI state (checkboxes) from the session data
+            if "bounding_box" in session_data:
+                self.bounding_box.setChecked(session_data["bounding_box"])
+            if "show_atm_no" in session_data:
+                self.show_atm_no.setChecked(session_data["show_atm_no"])
+                
+            # 2. restore the highlight IDs and ROSA highlight IDs from the session data
+            self.highlight_ids = session_data.get("highlight_ids", [])
+            self.rosa_highlight_ids = session_data.get("rosa_highlight_ids", [])
+
+            # 3. load the global and local control points from the session data, converting them to NumPy arrays
+            raw_pts = session_data.get("global_control_pts", [])
+            self.global_control_pts = [np.array(pt, dtype=float) for pt in raw_pts] if raw_pts else []
+            raw_local_pts = session_data.get("local_control_pts", [])
+            self.local_control_pts = [np.array(pt, dtype=float) for pt in raw_local_pts] if raw_local_pts else []
+                        
+            # 4. if control points are available, redraw the interactive spheres and the preview plane
+            if self.global_control_pts and len(self.global_control_pts) == 3:
+                # delete the old actors from the plotter to avoid duplicates
+                for idx in range(3):
+                    self.plotter.remove_actor(f"control_point_{idx}")
+                self.plotter.remove_actor("preview_plane_mesh")
+                
+                # redraw the control point spheres in the 3D plotter
+                for idx in range(3):
+                    sphere = pv.Sphere(radius=0.18, center=self.global_control_pts[idx])
+                    self.plotter.add_mesh(
+                        sphere, 
+                        color="#FF0073", 
+                        name=f"control_point_{idx}", 
+                        pickable=True                
+                    )
+                
+                # Retrieve the mathematical parameters (n_x and n_y must be class variables 
+                # or default values, e.g. self.n_x, self.n_y)
+                n_x_val = getattr(self, 'n_x', 50)
+                n_y_val = getattr(self, 'n_y', 50)
+                
+                # create the preview plane mesh based on the global control points
+                coords = self.global_control_pts
+                self.preview_plane_mesh = gen_bounding_plane(coords, n_x_val, n_y_val)
+
+                # add the preview plane mesh to the plotter with specified color and opacity
+                self.plotter.add_mesh(
+                    self.preview_plane_mesh, 
+                    color="#FF0073", 
+                    opacity=0.4, 
+                    name="preview_plane_mesh",
+                    show_edges=True
+                )
+                #self.plotter.render()
+        
+            self._redraw_and_render(self.data_)
+                
+            self.lineEdit.setText(f"Session (Binary) '{os.path.basename(path)}' loaded successfully.")
+            
+        except Exception as e:
+            self.lineEdit.setText(f"Error loading binary session: {e}")
+            print(f"Debug Pickle Load Error: {e}")
+
+###### NICS ######
+    def draw_bounding_box(self, plotter, real_points):
+        padding = float(self.b_box_padding.text())
+        
+        a, b, c, transform_matrix, eigenvectors, box_center = cuboid(real_points, padding)
+        # =====================================================================
+        # The outer oriented bounding box (the perfectly rotated rectangle)
+        # =====================================================================
+        # We create a standard box at the origin with the local dimensions
+        box_mesh = pv.Box(bounds=[-a, a, -b, b, -c, c])
+         
+        # Rotate the box magically in space!
+        box_mesh.transform(transform_matrix, inplace=True)
+
+        plotter.add_mesh(
+            box_mesh, 
+            color="orange", 
+            style="wireframe",   # Nur die Kanten zeichnen
+            line_width=1.5,
+            opacity=0.5
+        )
+
+        # =====================================================================
+        # The principal axes (the inner rotated vector cross)
+        # =====================================================================
+        # The directions now exactly match the columns of our eigenvectors!
+        axis_a = eigenvectors[:, 0]
+        axis_b = eigenvectors[:, 1]
+        axis_c = eigenvectors[:, 2]
+        
+        line_x = pv.Line(box_center - a * axis_a, box_center + a * axis_a)
+        line_y = pv.Line(box_center - b * axis_b, box_center + b * axis_b)
+        line_z = pv.Line(box_center - c * axis_c, box_center + c * axis_c)
+
+        plotter.add_mesh(line_x, color="red", line_width=3, label="Achse A")
+        plotter.add_mesh(line_y, color="green", line_width=3, label="Achse B")
+        plotter.add_mesh(line_z, color="blue", line_width=3, label="Achse C")
+
+    def bounding_box_changed(self, checked):
+        if not hasattr(self, 'data_') or self.data_ is None or self.data_ == [] or len(self.data_.atom_types[self.id])<2:
+            return  # Absolute failsafe: there is no molecule loaded!
+        self._redraw_and_render(self.data_)
+
+    def clear_bqs_clicked(self):
+        self.clear_bq()
+    
+    def clear_bq(self):
+        if 0 in self.data_.atom_types[self.id]:
+            temp = []
+            for i, at_num in enumerate(self.data_.atom_types[self.id]):
+                if at_num == 0: temp.append(i)
+            self.data_.atom_points[self.id] = np.delete(self.data_.atom_points[self.id], temp, axis=0)
+            self.data_.atom_types[self.id] = np.delete(self.data_.atom_types[self.id], temp, axis=0)
+            self.plotter.clear_actors()
+            self._redraw_and_render(self.data_, reset=False)
+
+    def add_bq(self, bq_coords):
+        # =====================================================================
+        # STORAGE INSERT FOR THE MAIN GUI (avoid vstack in the loop)
+        # =====================================================================
+        # Small performance tip: since vstack in a loop is slow,
+        # we stack all Bqs at the end in one go!
+        num_bq = len(bq_coords)
+        bq_sym = 'Bq' # Standard internal Bq symbol 
+        at_num = SYMBOL_TO_Z.get(bq_sym, 0)
+        
+        self.data_.atom_points[self.id] = np.vstack([self.data_.atom_points[self.id], bq_coords])
+        self.data_.atom_types[self.id] = np.append(self.data_.atom_types[self.id], [at_num] * num_bq)
+        
+        self._redraw_and_render(self.data_, clear=False)
+
+    def plane_clicked(self):
+        if len(self.highlight_ids) != 3:
+            QtWidgets.QMessageBox.information(self, "NICS Plane Editor", "Click on 3 Atoms to define plane")
+            return
+        self.check_temp_key()
+
+        self.clear_bq()
+        
+        # 1. Retrieve the coordinates of the 3 selected atoms
+        coords = [np.array(self.data_.atom_points[self.id][idx]) for idx in self.highlight_ids]
+        # 2. Determine the center (centroid) efficiently with NumPy
+        center = np.mean(coords, axis=0)
+        # 3. Build the vectors (correction: v1 now correctly uses coords[0])
+        v1, v2, v3 = coords[0], coords[1], coords[2]
+        a = v2 - v1
+        b = v2 - v3
+        # 4. Cross product and normalization via NumPy (radically shortens the code)
+        normal = np.cross(a, b)
+        normal /= np.linalg.norm(normal)  # Normalizes the vector to length 1
+
+        # =====================================================================
+        # AUTOMATIC GEOMETRY DETECTION (intelligent size determination)
+        # =====================================================================
+        # retrieve all real atom coordinates (excluding Bqs) for the current step
+        # Since clear_bq() runs above, data_.atom_points now contains only the real atoms.
+        all_real_coords = np.array(self.data_.atom_points[self.id])
+        
+        # We calculate the actual 3D distance of each atom to the new plane center
+        distances = np.linalg.norm(all_real_coords - center, axis=1)
+        max_atom_distance = distances.max() if len(distances) > 0 else 3.0
+        
+        # The scientifically proven standard padding for NICS maps (+1.5 to +2.0 Å)
+        nics_padding = float(self.nics_padding.text())
+
+        # red sphere at the center of the plane (for visual feedback)
+        sphere = pv.Sphere(radius=0.1, center=center)
+        self.plotter.add_mesh(sphere, color='crimson', show_edges=True)
+        # blue arrow indicating the normal vector of the plane (for visual feedback)
+        arrow = pv.Arrow(start=center, direction=normal, scale=1.5)
+        self.plotter.add_mesh(arrow, color='blue')
+        
+        if self.radial_pattern.isChecked():
+            r_no = int(self.ring_no.text())
+            b_p_r = int(self.bq_ring.text())
+            
+            # Automatic radius handling
+            r = max_atom_distance + nics_padding
+            bq_coords = generate_radial_nics_points(center, normal, 
+                        max_radius=r, rings=r_no, points_per_ring=b_p_r)
+        
+        else:
+            x = int(self.rect_x.text())
+            y = int(self.rect_y.text())
+            
+            # --- THE PROPORTIONAL RECTANGLE TURBO ---
+            # 1. We determine the actual lengths of the bond axes selected by the user
+            len_a = np.linalg.norm(a)
+            len_b = np.linalg.norm(b)
+            
+            # Safety net against division by zero (if two atoms overlap)
+            if len_a < 1e-4: len_a = 1.0
+            if len_b < 1e-4: len_b = 1.0
+            
+            # 2. The scientific standard padding for the fade-out region (+2.0 Å per side)
+
+            # 3. We use the length ratio of the selected atoms to size the edge lengths 
+            # of the bounding plane perfectly proportionally!
+            # We take the globally maximum atom distance to the center as the base size
+            base_size = 2 * max_atom_distance
+            
+            if len_a >= len_b:
+                verhaeltnis = len_b / len_a
+                i_sz = base_size + nics_padding
+                j_sz = (base_size * verhaeltnis) + nics_padding
+            else:
+                verhaeltnis = len_b / len_a
+                i_sz = (base_size * verhaeltnis) + nics_padding
+                j_sz = base_size + nics_padding
+
+            # Erzeugt die perfekt proportionierte, flache 2D-Scheibe
+            self.nics_plane = pv.Plane(center=center,
+                                       direction=normal,
+                                       i_size=i_sz, 
+                                       j_size=j_sz,
+                                       i_resolution=x,
+                                       j_resolution=y)
+
+            self.plotter.add_mesh(self.nics_plane, color='cyan', opacity=0.4)
+            bq_coords = self.nics_plane.points
+        self.add_bq(bq_coords)
+
+    def ellipsoid_shell_clicked(self):
+        self.check_temp_key()
+        self.clear_bq()
+        res = int(self.b_box_res.text())
+        nics_padding = float(self.nics_padding.text())
+        ellipsoid_mesh = draw_nics_shell_geometry(self.data_.atom_points[self.id], 
+                                                  res=res, padding=nics_padding)
+        bq_coords = ellipsoid_mesh.points
+        self.plotter.add_mesh(
+                ellipsoid_mesh, 
+                color="cyan", 
+                opacity=0.25,        
+                style="surface", 
+                smooth_shading=True,
+                show_edges=True,     
+                edge_color="lightblue"
+            )
+        self.add_bq(bq_coords)
+
+    def volume_grid_clicked(self):
+        self.check_temp_key()
+        self.clear_bq()
+        padding = float(self.nics_padding.text()) ###
+        a, b, c, transform_matrix, _, _ = cuboid(self.data_.atom_points[self.id], padding)
+        n_x = int(self.x_v.text())
+        n_y = int(self.y_v.text())
+        n_z = int(self.z_v.text())
+        x_local = np.linspace(-a,a,n_x)
+        y_local = np.linspace(-b,b,n_y)
+        z_local = np.linspace(-c,c,n_z)
+        # 3. Das 3D-Koordinatengitter im lokalen System erzeugen (Meshgrid)
+        X_local, Y_local, Z_local = np.meshgrid(x_local, y_local, z_local, indexing='ij')
+        
+        # Wir flachen die 3D-Gitter zu langen Spalten-Vektoren ab (N, 3 Array)
+        local_grid_points = np.vstack([X_local.ravel(), Y_local.ravel(), Z_local.ravel()]).T
+        
+        # =====================================================================
+        # DIE TRANSFORMATION IN DEN GLOBALEN RAUM
+        # =====================================================================
+        # For multiplication with the 4x4 matrix, we append a column of ones (homogeneous coordinates)
+        ones = np.ones((len(local_grid_points), 1))
+        local_grid_homogeneous = np.hstack([local_grid_points, ones])
+        
+        # Now transform (rotate + translate) all points at once!
+        global_grid_homogeneous = local_grid_homogeneous @ transform_matrix.T
+        
+        # Remove the fourth column again to obtain pure XYZ coordinates
+        bq_coords = global_grid_homogeneous[:, :3]
+
+        self.add_bq(bq_coords)
+
+    def reset_bounding_plane_preview(self):
+        """Removes the control points and the grid completely from Python and VTK."""
+        # 1. Remove the actors directly from PyVista plotter memory
+        # This removes the geometries immediately from the screen!
+        for idx in range(3):
+            self.plotter.remove_actor(f"control_point_{idx}")
+        self.plotter.remove_actor("preview_plane_mesh")
+        
+        # 2. Reset the Python variables completely to None (free RAM)
+        self.global_control_pts = None
+        self.local_control_pts = None
+        self.preview_plane_mesh = None
+        
+        # If you use the control flag for move mode:
+        self.plane_edit_mode = False
+        
+        # 3. Force the plotter to redraw immediately without leftover artifacts
+        self.plotter.render()
+
+    def reset_plane_clicked(self):
+        self.reset_bounding_plane_preview()
+
+    def add_plane_clicked(self):
+        self.check_temp_key()
+        self.clear_bq()
+        padding = float(self.nics_padding.text())
+        n_x = int(self.rect_x_2.text())
+        n_y = int(self.rect_y_2.text())
+        # 1. Retrieve the untouched OBB parameters of the actual molecule
+        # CORRECTION: Variables renamed to avoid name collisions with vectors a and b!
+        box_a, box_b, box_c, transform_matrix, _, box_center = cuboid(self.data_.atom_points[self.id], padding)
+        
+        # We keep the inertia system fixed in memory while the mode is active!
+        self.current_obb_params = (box_a, box_b, box_c, transform_matrix, box_center)
+        
+        if len(self.highlight_ids) == 3:
+            # 1. Retrieve the exact 3 atom coordinates
+            atom_pts = np.array([self.data_.atom_points[self.id][i] for i in self.highlight_ids])
+        
+            # 2. Calculate the centroid (center) of the triangle
+            plane_center = np.mean(atom_pts, axis=0)
+        
+            # 3. Expand points outward from the center
+            # A factor of 1.5 moves the points far enough beyond the atomic radii
+            expansion_factor = 1.5
+        
+            expanded_pts = []
+            for pt in atom_pts:
+                # Richtungsvektor vom Zentrum zum Atom
+                direction_vector = pt - plane_center
+                # Move the point outward and add it to the list
+                new_pt = plane_center + (direction_vector * expansion_factor)
+                expanded_pts.append(new_pt)
+        
+            self.global_control_pts = np.array(expanded_pts)
+            # =====================================================================
+            # NEW & CRITICAL: INVERSE CALCULATION OF LOCAL CONTROL POINTS
+            # =====================================================================
+            # We extract the pure 3x3 rotation matrix (eigenvectors) from transform_matrix
+            R = transform_matrix[:3, :3]
+        
+            # We subtract box_center from the expanded global points
+            # and multiply by R (equivalent to multiplication by the inverse/transposed matrix)
+            shifted_global = self.global_control_pts - box_center
+            self.local_control_pts = shifted_global @ R
+            # =====================================================================
+        
+            # For further processing (grid generation), we temporarily set the box center 
+            # to the centroid of the triangle
+            box_center = plane_center
+        else:
+            # 2. Generate the 3 local start points on the surfaces (using the box dimensions)
+            self.local_control_pts = np.array([
+                [0.0,   box_b,  box_c],  # Point 0 (upper surface)
+                [0.0,  -box_b, -box_c],  # Point 1 (lower surface)
+                [box_a, 0.0,    0.0]     # Point 2 (right surface)
+                ])
+            # 3. Convert to global coordinates for the viewer
+            ones = np.ones((3, 1))
+            local_homogeneous = np.hstack([self.local_control_pts, ones])
+            self.global_control_pts = (local_homogeneous @ transform_matrix.T)[:, :3]
+
+        # 4. Draw the points as separate interactive spheres in the plotter
+        for idx in range(3):
+            sphere = pv.Sphere(radius=0.18, center=self.global_control_pts[idx])
+            self.plotter.add_mesh(
+                sphere, 
+                color="#FF0073", 
+                name=f"control_point_{idx}", 
+                pickable=True                
+            )
+        coords = self.global_control_pts
+        self.preview_plane_mesh = gen_bounding_plane(coords, n_x, n_y)
+        
+        # add to plotter with a pink color and some transparency
+        self.plotter.add_mesh(
+            self.preview_plane_mesh, 
+            color="#FF0073", 
+            opacity=0.4, 
+            name="preview_plane_mesh",
+            show_edges=True # Shows the fine, perfectly framed grid!
+        )
+        self.plotter.render()
+
+    def add_pts_clicked(self):
+        """
+        Called when the user is satisfied with the position.
+        Converts the visual preview plane into real Bq atoms.
+        """
+        # Safety net: is there any valid preview plane at all?
+        if not hasattr(self, 'preview_plane_mesh') or self.preview_plane_mesh is None:
+            self.lineEdit.setText("Error: No preview plane available. Create points first.")
+            return
+
+        self.clear_bq()
+
+        # 1. Read the finished XYZ coordinates directly from the StructuredGrid
+        # updated plane:
+
+        n_x = int(self.rect_x_2.text())
+        n_y = int(self.rect_y_2.text())
+        updated_plane = gen_bounding_plane(self.global_control_pts, n_x, n_y)
+        bq_coords = updated_plane.points
+        
+        # 2. Pass them to your existing clean function!
+        # This adds the atoms to self.data_ and saves them in dataset_dict.
+        self.add_bq(bq_coords)
+        
+        # 3. Remove the temporary pink spheres and preview mesh cleanly from VRAM
+        # (using your infallible reset method from earlier!)
+        #self.reset_bounding_plane_preview()
+        
+        # 4. Render the main window fresh and unmarked with the real Bqs
+        self._redraw_and_render(self.data_, reset=False)
+        
+        self.lineEdit.setText(f"Successfully generated {len(bq_coords)} Bq dummy atoms on the custom plane!")
+
+##### NICS Plot
+    def hide_bq_changed(self, checked):
+        if not hasattr(self, 'data_') or self.data_ is None or self.data_ == [] or len(self.data_.atom_types[self.id])<2:
+            return  # Absolute failsafe: there is no molecule loaded!
+        self.show_bq = not checked
+        self._redraw_and_render(self.data_)
+
+    def hide_atoms_changed(self, checked):
+        if not hasattr(self, 'data_') or self.data_ is None or self.data_ == [] or len(self.data_.atom_types[self.id])<2:
+            return  # Absolute failsafe: there is no molecule loaded!
+        self.show_atoms = not checked
+        self._redraw_and_render(self.data_)
+
+    def plot_nics_clicked(self):
+        if self.data_.type != 'nics':
+            return
+        
+        surf = self.nics_surf.currentText() # 'plane' or 'ellipsoid'
+        mode = self.nics_mode.currentText() # 'isotropic' or 'zz'
+
+        self.fine_plane, self.scalar_title, self.min, self.max= plot_nics_data(self.data_.atom_types[self.id], self.data_.atom_points[self.id], 
+                       surf, mode, self.data_.tensor_list, self.data_.nics_iso)
+
+        # 6. Plot the fine plane with the selected colormap and opacity
+        self.plotter.add_mesh(
+            self.fine_plane, 
+            scalars=self.scalar_title, 
+            cmap=self.c_map, 
+            clim=[self.min,self.max ],
+            opacity=self.opacity,
+            smooth_shading=True,
+            show_scalar_bar=True,
+            name="nics_surface_mesh" # prevent duplicate mesh names in the plotter
+        )
+
+    def cmap_changed(self, new_cmpa):
+        self.c_map = new_cmpa
+        self._redraw_and_render(self.data_)
+
+    def opacity_changed(self, new_op):
+        self.opacity = new_op
+        self._redraw_and_render(self.data_)
+        
+##### Input Editor 
+    def gen_input_clicked(self):
+        # Safety net: do we even have data loaded?
+        if not hasattr(self, 'data_') or self.data_ is None:
+            self.lineEdit.setText("No Molecule loaded, could not generate Input")
+            return
+        
+        j = self.id  # only the current step is relevant for the input file
+        n_atoms = len(self.data_.atom_types[j])
+        xyz_block = []
+        
+        # loop over all atoms in the current step and generate the XYZ block
+        for i in range(n_atoms):
+            atom_coord = self.data_.atom_points[j][i]
+            at_num = self.data_.atom_types[j][i]
+
+            bq_sym = self.edit_bq_sym.text() # custom Bq Symbol 
+            if at_num == 0: symbol = bq_sym 
+            else: symbol = Z_TO_SYMBOL.get(at_num, "X") # 'X' Fallback
+            
+            xyz_block.append(f"{symbol:2} {atom_coord[0]:12.8f} {atom_coord[1]:12.8f} {atom_coord[2]:12.8f}\n")
+
+        full_xyz_string = "".join(xyz_block)
+
+        charge = self.charge.text()
+        mult = self.mult.text()
+        mem = self.mem_edit.text()
+        n_proc = self.n_proc.text()
+        software = self.software_select.currentText()
+        job = self.job_type_select.currentText()
+        method = self.method_select.currentText()
+        basis = self.basis_select.currentText()
+
+        # Call the respective text generator
+        if software == 'ORCA':
+            full_input = gen_orca(mem, n_proc, charge, mult, job, method, basis, full_xyz_string)
+        elif software == 'NWChem': 
+            full_input = gen_nwchem(mem, n_proc, charge, mult, job, method, basis, full_xyz_string, bq_sym)
+        elif software == 'Psi4 (Input File)':
+            full_input = gen_psi4_file(mem, n_proc, charge, mult, job, method, basis, full_xyz_string)
+        elif software == 'Psi4 (Python API)':
+            full_input = gen_psi4_api(mem, n_proc, charge, mult, job, method, basis, full_xyz_string)
+        elif software == 'MOPAC':
+            z_mat = xyz_to_mopac_zmat(full_xyz_string, header=False)
+            full_input = gen_mopac(charge, mult, job, method, z_mat)
+
+        # === LAUNCH SEPARATE DIALOG WINDOW ===
+        # Open a clean modal popup dialog to present and edit the generated text.
+        # This prevents Qt from corrupting the C++ VTK mouse event pipeline.
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle(f"Generated {software} Input Block")
+        dialog.setMinimumSize(700, 500)
+        
+        dialog_layout = QtWidgets.QVBoxLayout(dialog)
+        
+        # Create the text area inside the popup so the user can inspect or edit it
+        popup_text_edit = QtWidgets.QPlainTextEdit(dialog)
+        popup_text_edit.setPlainText(full_input)
+        dialog_layout.addWidget(popup_text_edit)
+        
+        # Add a standard layout for dialog buttons
+        btn_box = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.StandardButton.Save | QtWidgets.QDialogButtonBox.StandardButton.Cancel,
+            dialog
+        )
+        dialog_layout.addWidget(btn_box)
+        
+        # Connect standard dialog button actions
+        btn_box.rejected.connect(dialog.reject)
+        btn_box.accepted.connect(lambda: self.save_input_from_popup(popup_text_edit.toPlainText(), dialog))
+        
+        #dialog.exec() # Display modal window. Execution blocks here safely.
+        dialog.show()  # Use show() instead of exec() to avoid blocking the main thread
+        
+        # === POST-DIALOG RECOVERY ===
+        # Clean up custom application mouse triggers upon window closing.
+        self.mouse_start_pos = None
+        if hasattr(self, 'plotter') and self.plotter is not None:
+            self.plotter.interactor.setFocus()
+
+    def save_input_from_popup(self, text_content, dialog_window):
+        """Opens a file dialog to save the final text block directly to disk."""
+        # 2. call the native file dialog to select the save location and filename
+        # offer typical file extensions based on the selected software
+        software = self.software_select.currentText()
+        std_filter = "Text Files (*.txt)"
+        if software == 'ORCA':
+            std_filter = "ORCA Input (*.inp)"
+        elif software == 'NWChem':
+            std_filter = "NWChem Input (*.nw)"
+        elif software == 'Psi4 (Input File)':
+            std_filter = "Psi4 Input (*.in)"
+        elif software == 'Psi4 (Python API)':
+            std_filter = "Psi4 Python (*.py)"
+        elif software == 'MOPAC':
+            std_filter = "MOPAC Input (*.mop)"
+        file_path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self,
+            "Save Quantum Chemistry Input File",
+            "", # directory (default: current working directory)
+            "ORCA Input (*.inp);;NWChem Input (*.nw);;MOPAC Input (*.mop);;Psi4 Input (*.in);;Psi4 Python (*.py);;Text Files (*.txt);;All Files (*)",
+            std_filter
+        )
+        
+        if file_path:
+            try:
+                with open(file_path, 'w', encoding='utf-8') as f:
+                    f.write(text_content)
+                dialog_window.accept()  # Close the popup safely upon successful write
+            except Exception as e:
+                QtWidgets.QMessageBox.critical(self, "Save Error", f"Could not save file:\n{str(e)}")
+
+#### Fragment Handling (for use in Molecule Editor)
+    def open_frag_db(self, files):
+        if files:
+            for file in files:
+                # 1. freshly parse the OBD file to get the dictionary (in case it was modified externally)
+                temp = parse_obd_file(file)
+                if not temp:
+                    continue
+                    
+                fname = os.path.basename(file)
+                clean_name, _ = os.path.splitext(fname)
+                
+                # 2. CHECK: Is the database already there? -> Now reload it cleanly instead of aborting!
+                if clean_name in self.database_names:
+                    # user informed that the database was reloaded from disk
+                    self.lineEdit.setText(f"Database '{clean_name}' reloaded from disk.")
+                else:
+                    # If new, add it to the list and ComboBox
+                    self.database_names.append(clean_name)
+                    self.db_box.addItem(clean_name)
+                  
+                # 3. Overwrite the dictionary in RAM with the fresh file data
+                self.database_list[clean_name] = DB_dict(
+                    name=clean_name,
+                    dict=temp,
+                    path=file,
+                )
+                
+                # 4. Select it in the ComboBox (automatically triggers loading into frag_box)
+                self.db_box.setCurrentText(clean_name)
+
+                if clean_name == self.db_box.currentText():
+                    self.db_box_changed(clean_name)
+
+    def open_db(self):
+        filters = "Load Template DB (*.obd);; All Files (*.*)"
+        files, _ = QtWidgets.QFileDialog.getOpenFileNames(
+            self, "Load Database", "", filters
+        )
+        self.open_frag_db(files)
+
+    def db_box_changed(self, text):
+        temp = self.database_list.get(text)
+        self.fragment_dict = temp.dict.copy()
+        self.frag_box.clear()
+        keys = list(self.fragment_dict.keys())
+        self.frag_box.addItems(keys)
+        self.frag_box.setCurrentText(keys[0])
+
+    ##### template management (modifying and creating template DBs)
+    def select_db_changed(self, text):
+        temp = self.temp_list.get(text)
+        self.temp_dict = temp.dict.copy()
+        keys = list(self.temp_dict.keys())
+        self.select_item.clear()
+        self.select_item.addItems(keys)
+        try:
+            self.select_item.setCurrentText(keys[0])
+        except:
+            return
+
+    def select_item_changed(self, text):
+        temp = self.temp_dict.get(text)
+        self.data_ = MoleculeData(
+            type="temp",
+            atom_points = [temp.atom_points],
+            atom_types = [temp.atom_types],
+            energies = [0]
+        )
+        self.id = 0
+        self.edit_group_name.setText(temp.name)
+        self.edit_level.setText(temp.level)
+        self.edit_comment.setText(temp.comment)
+        self.highlight_ids = [temp.anchor_idx]
+        self.rosa_highlight_ids = [temp.replace_vector_idx]
+        self._redraw_and_render(self.data_)
+    
+    def create_new_db_clicked(self):
+        path, _ = QFileDialog.getSaveFileName(
+                    None, 
+                    "Create new template DB", 
+                    'template_db', 
+                    "OBD (*.obd)"
+                    )
+        if not path: # no file selected ("exit")
+            return
+        with open(path, 'w') as f:
+            try:
+                f.write(f"# OrbVista Template Database \n")
+            except:
+                return
+        temp = {}
+        fname = os.path.basename(path) # base file name
+        clean_name, _ = os.path.splitext(fname)
+        if clean_name in self.temp_names:
+            return
+        self.temp_list[clean_name] = DB_dict(
+            name=clean_name,
+            dict=temp,
+            path=path
+        )
+        self.temp_names.append(clean_name)
+        self.select_db.addItems([clean_name])
+        self.select_db.setCurrentText(clean_name)
+        self.select_item.clear()
+
+    def open_db_processing_clicked(self):
+        # open DB for processing
+        filters = "Load Template DB (*.obd);; All Files (*.*)"
+        files, _ = QtWidgets.QFileDialog.getOpenFileNames(
+        self, "Load Database", "", filters)
+        if files:
+            for file in files:
+                temp = parse_obd_file(file) # returns dict
+                fname = os.path.basename(file) # base file name
+                clean_name, _ = os.path.splitext(fname)
+                self.temp_list[clean_name] = DB_dict(
+                    name=clean_name,
+                    dict=temp,
+                    path=file,
+                )
+                if clean_name not in self.temp_names:
+                    self.temp_names.append(clean_name)
+                    self.select_db.addItem(clean_name)
+                    self.select_db.setCurrentText(clean_name)
+                else:
+                    print("DB already imported")
+
+    def save_to_db_clicked(self):
+        if len(self.highlight_ids) != 1 or len(self.rosa_highlight_ids) != 1:
+            self.lineEdit.setText("Select anchor and replacement atoms")
+            return
+            
+        a_idx = self.highlight_ids[0]
+        r_idx = self.rosa_highlight_ids[0]
+        name = self.edit_group_name.text().strip()
+        
+        if not name:
+            self.lineEdit.setText("Please enter a valid template name.")
+            return
+
+        # CHECK: Does the template already exist? -> MODIFY MODE!
+        is_modify = False
+        if name in self.temp_dict.keys():
+            confirm = QMessageBox.question(
+                self, "Template already exists",
+                f"Template '{name}' already exists in Database {self.select_db.currentText()}. Overwrite (Modify)?",
+                QMessageBox.Yes | QMessageBox.No
+            )
+            if confirm == QMessageBox.No:
+                return
+            is_modify = True
+
+        # 1. update the in-memory dictionary with the new or modified template
+        self.temp_dict[name] = FragmentData(
+            name=name,
+            anchor_idx=a_idx,
+            replace_vector_idx=r_idx,
+            atom_types=self.data_.atom_types[self.id],
+            atom_points=self.data_.atom_points[self.id],
+            level=self.edit_level.text(),
+            comment=self.edit_comment.text()
+        )
+        
+        # 2. synchronize self.temp_list
+        dict_name = self.select_db.currentText()
+        db_wrapper = self.temp_list.get(dict_name)
+        temp_path = db_wrapper.path
+        
+        # update the wrapper's dictionary with the modified temp_dict
+        db_wrapper.dict = self.temp_dict.copy()
+        # 3. update the UI ComboBox: if it's a new template, add it; if it's a modification, just set the current text
+        if not is_modify:
+            self.select_item.addItems([name])
+        self.select_item.setCurrentText(name)
+        
+        # 4. REWRITE THE ENTIRE FILE (handles append and modify in one go!)
+        self.save_entire_obd_database(temp_path, self.temp_dict)
+        
+        action_text = "modified" if is_modify else "saved"
+        self.lineEdit.setText(f"Template '{name}' successfully {action_text}.")
+
+    def save_entire_obd_database(self, file_path, frag_dict):
+        """
+        writes the entire OBD database to disk, overwriting the existing file.
+        """
+        with open(file_path, 'w', encoding='utf-8') as f:
+            f.write("# OrbVista Template Database\n")
+            for name, frag in frag_dict.items():
+                n_atom = len(frag.atom_types)
+                f.write(f"\nn_atom={n_atom}\n")
+                f.write(f'name="{frag.name}"\n')
+                f.write(f'anchor_idx={frag.anchor_idx}\n')
+                f.write(f'replace_vector_idx={frag.replace_vector_idx}\n')
+                f.write(f"level='{frag.level}'\n")
+                f.write(f'comment="{frag.comment}"\n')
+                
+                for i in range(n_atom):
+                    coord = frag.atom_points[i]
+                    at_num = frag.atom_types[i]
+                    symbol = Z_TO_SYMBOL.get(at_num, "X")
+                    f.write(f"{symbol:2} {coord[0]:12.8f} {coord[1]:12.8f} {coord[2]:12.8f}\n")
+
+    def delete_item_clicked(self):
+        name = self.select_item.currentText()
+        
+        if not name or name not in self.temp_dict:
+            self.lineEdit.setText("No valid template selected for deletion.")
+            return
+            
+        confirm = QMessageBox.question(
+            self, "Delete Template",
+            f"Delete Template '{name}' from Database {self.select_db.currentText()}?",
+            QMessageBox.Yes | QMessageBox.No
+        )
+        
+        if confirm == QMessageBox.Yes:
+            # 1. Remove it from the in-memory dict
+            del self.temp_dict[name]
+            
+            # 2. delete it from the ComboBox (GUI)
+            self.select_item.removeItem(self.select_item.currentIndex())
+             
+            # 3. REWRITE THE ENTIRE FILE (the deleted item is simply gone)
+            dict_name = self.select_db.currentText()
+            db_wrapper = self.temp_list.get(dict_name)
+            if db_wrapper and db_wrapper.path:
+                self.save_entire_obd_database(db_wrapper.path, self.temp_dict)
+                
+            self.lineEdit.setText(f"Template '{name}' deleted.")
+
+##### Molecule Editor
+    def clear_clicked(self):
+        self.data_ = None
+        self.id = None 
+        self.highlight_ids = []
+        self.rosa_highlight_ids = []
+        self.freq_model.setStringList([]) # empty the frequency list
+        self.file_view.setCurrentIndex(QtCore.QModelIndex())
+        self.reset_bounding_plane_preview()
+
+        # 1. clear the PyVista plotter completely (removes all actors and geometries)
         self.plotter.clear_actors()
 
-# ---- DRAW MO or ESP -----
+        # 2. empty and update the profile canvas (if you have one) 2D Plotter
+        self.profile_canvases[0].axes.clear()
+        self.profile_canvases[0].draw()
+
+        # 3. Reset the GUI labels and input fields
+        self.label.setText("No selection")
+        self.lineEdit.setText("")
+
+        self.formula_label.setText("Chemical Formula")
+
+        # 4. delete the selection in the file view (blue highlight) and reset the current index
+        self.file_view.clearSelection()
+        self.file_view.setCurrentIndex(QtCore.QModelIndex())
+        
+        # 5. final update of the PyVista plotter to ensure the screen is refreshed and shows an empty scene
+        self.plotter.render()
+
+    def new_molecule_clicked(self):
+        # 1. Full UI and plotter reset via your clean clear procedure
+        self.clear_clicked()
+        
+        # We start with completely empty lists/arrays for the first step (step 0)
+        new_at_num = 1 # 
+        # create a new MoleculeData object with the first atom (Hydrogen) at the origin
+        # first atom starts at the origin (0,0,0) and is of type Hydrogen (atomic number 1)
+        single_step_types = [np.array([new_at_num], dtype=int)]
+        single_step_points = [np.array([[0.0, 0.0, 0.0]], dtype=float)]
+        single_step_energies = [0.0]
+
+        temp_key = self.create_new_name()
+        self.id = 0
+        temp_data = MoleculeData(
+            type='new_unsaved',
+            name=temp_key,
+            atom_types=single_step_types,
+            atom_points=single_step_points,
+            energies=single_step_energies
+        )
+        self.create_new_molecule(temp_key, temp_data)
+        self.init(self.data_)
+        self.plot_picked(self.data_, 0)
+
+    def create_new_molecule(self, key, temp_data):
+        temp_highlight_ids = self.highlight_ids 
+        temp_rosa_highlight_ids = self.rosa_highlight_ids
+        #update File List
+        current_files = self.list_model.stringList()
+        # Add the names to the list and save them in the model
+        current_files.append(key)
+        self.list_model.setStringList(current_files)
+        # Registrieren unter einem Standard-Namen
+        self.dataset_dict[key] = temp_data
+        # GUI und Daten-Fokus umschalten
+        self.data_ = temp_data
+        self.id = 0
+        # We find the index of the newly added temp file in the model
+        row_idx = current_files.index(key)
+        new_model_index = self.list_model.index(row_idx, 0)
+        # select the new index in the file view to highlight it in blue
+        self.file_view.setCurrentIndex(new_model_index)
+        self.file_select(new_model_index)
+        self.freq_model.setStringList([]) # reset frequency list
+        self.init(self.data_)
+        self.highlight_ids = temp_highlight_ids
+        self.rosa_highlight_ids = temp_rosa_highlight_ids
+        self._redraw_and_render(self.data_)
+        
+    def create_new_name(self, base_name="New_Molecule"):
+        # base name can be customized, but defaults to "New_Molecule"
+        #base_name = "New Molecule"
+        counter = 1
+        # Vorhandene Namen aus dem Modell abrufen
+        current_files = self.list_model.stringList()
+        # The loop runs until a free name is found
+        while f"{base_name} {counter}" in current_files:
+            counter += 1
+        # combine the base name with the counter to create a unique temporary name
+        temp_key = f"{base_name} {counter}"
+        return temp_key
+
+    def check_temp_key(self):
+        if self.data_.type in {'xyz', 'opt', 'freq', 'mo_cube', 'dens_cube', 'esp_cube', 'gpaw_dens_cube', 'gpaw_esp_cube', 'molden', 'combined_esp' }:  # imported structures cannot be changed
+            #create new molecule
+            new_base_name = f'{self.data_.name} mod'
+            new_name = self.create_new_name(new_base_name)
+            temp_data = MoleculeData(
+                        type='new_unsaved',
+                        name=new_name,
+                        atom_types=[self.data_.atom_types[self.id]],
+                        atom_points=[self.data_.atom_points[self.id]],
+                        energies=[0.0]
+                    )
+            self.create_new_molecule(new_name, temp_data) #updata dataset Dict and GUI File List
+
+        if self.data_.type in {'new', 'new_unsaved'}:
+            self.id = 0
+            return
+
+    def compare_coord(self, initial_points, updated_points, toleranz=1e-3):
+        # 1. Safety check: are the data empty or None?
+        if initial_points is None or updated_points is None:
+            return False
+            
+        p1 = np.asarray(initial_points)
+        p2 = np.asarray(updated_points)
+        
+        # 2. Check whether the arrays are actually 2-dimensional (e.g. [atoms, 3 coords])
+        # and whether they have the same shape (same number of atoms)
+        if p1.ndim != 2 or p2.ndim != 2 or p1.shape != p2.shape:
+            return False
+            
+        # 3. calculate the pairwise distances between all atoms in both configurations
+        diff1 = p1[:, np.newaxis, :] - p1[np.newaxis, :, :]
+        dists1 = np.sqrt(np.sum(diff1 ** 2, axis=-1))
+        
+        diff2 = p2[:, np.newaxis, :] - p2[np.newaxis, :, :]
+        dists2 = np.sqrt(np.sum(diff2 ** 2, axis=-1))
+        
+        return np.allclose(dists1, dists2, atol=toleranz)
+
+#####
+    def edit_z_ma_clicked(self):
+        if not hasattr(self, 'data_') or self.data_ is None or self.data_ == [] or len(self.data_.atom_types[self.id])<2:
+            return  # Absolute failsafe: there is no molecule loaded!
+
+        j = self.id  # only current step
+        num_atoms = len(self.data_.atom_types[j])
+
+        initial_points = self.data_.atom_points[j]
+
+        xyz = [
+                    f"{num_atoms}\n",
+                    f"Converted from xyz\n"
+                ]
+        for i in range(num_atoms):
+            atom_coord = self.data_.atom_points[j][i]
+            at_num = self.data_.atom_types[j][i]
+            symbol = Z_TO_SYMBOL.get(at_num, "X") 
+            temp = f"{symbol:2} {atom_coord[0]:12.8f} {atom_coord[1]:12.8f} {atom_coord[2]:12.8f}\n"
+            xyz.append(temp)
+        xyz_string = "".join(xyz)
+
+        atom_0 = self.data_.atom_points[j][0]
+        atom_1 = self.data_.atom_points[j][1]
+
+        z_matrix = xyz_to_mopac_zmat(xyz_string)
+        z_matrix = "\n".join(z_matrix.splitlines()[3:])
+
+        dialog = z_ma_editor(self, z_matrix, atom_0, atom_1)
+
+        result = dialog.exec()
+        
+        # CASE A: The user edited the data and pressed APPLY
+        if result == QtWidgets.QDialog.DialogCode.Accepted:
+            updated_points = dialog.new_points
+            if not self.compare_coord(initial_points, updated_points):
+                self.check_temp_key()
+                self.data_.atom_points[self.id] = updated_points
+                self.dataset_dict[self.data_.name] = self.data_
+
+        # =====================================================================
+        # CRITICAL FIX FOR THE "X" AND CANCEL:
+        # =====================================================================
+        # Egal ob Accepted (Apply) oder Rejected (X / Cancel): 
+        # delete all old highlight IDs to prevent ghost selections in the 3D viewer!
+        self.highlight_ids = []       
+        self.rosa_highlight_ids = []  
+        self.green_highlight_ids = [] 
+        self.cyan_highlight_ids = []
+            
+        self._redraw_and_render(self.data_, reset=True)
+
+    def re_order_z_ma_clicked(self):
+        if not self.reordering_active:
+            self.re_order_z_ma.setText("Cancel Reordering")
+            """is called when the user clicks the "Re-Order Z-Matrix" button in the GUI."""
+            # 1. total reset of all highlight IDs to ensure a clean start for the re-ordering process
+            self.highlight_ids = []
+            self.rosa_highlight_ids = []
+            self.green_highlight_ids = []
+            self.cyan_highlight_ids = []
+            self._redraw_and_render(self.data_, reset=False)
+            
+            # 2. activate the re-ordering mode flag so that the on_atom_picked method knows to handle clicks differently
+            self.reordering_active = True
+            
+            # 3. show user instructions in a message box to guide them through the re-ordering process
+            QtWidgets.QMessageBox.information(
+                self, 
+                "Z-Matrix Re-Ordering", 
+                "Re-ordering mode active!\n\n"
+                "Please click on each atom in the 3D viewer "
+                "in your desired sequence."
+            )
+        else: # Re-Ordering is cancelled
+            self.re_order_z_ma.setText("Re-order Z-Ma")
+            self.highlight_ids = []
+            self.rosa_highlight_ids = []
+            self.green_highlight_ids = []
+            self.cyan_highlight_ids = []
+            self._redraw_and_render(self.data_, reset=False)
+            self.reordering_active = False
+            QtWidgets.QMessageBox.information(
+                self, 
+                "Z-Matrix Re-Ordering", 
+                "Re-ordering cancelled!"
+            )
+
+    def _on_qt_double_click(self, event: QtGui.QMouseEvent):
+        """
+        Qt-native double-click event handler for the PyVista plotter.
+        """
+        self.highlight_ids = []
+        self.rosa_highlight_ids = []
+        if hasattr(self, 'data_') and self.data_ is not None:
+            self._redraw_and_render(self.data_, reset=False)
+        
+        # important: accept the event to prevent further propagation to other handlers
+        event.accept()
+
+    def on_atom_picked(self, mesh):  # select Atom for masking in geo_plotter
+        # === absolute reset of all transformation modes and axis locks to prevent conflicts ===
+        # as soon as the user clicks on an atom, we reset any previous transformation state
+        self.transform_mode = None
+        self.axis_lock = None
+        self.mouse_start_pos = None
+        self.initial_points = None
+
+        # 1. Check whether Shift is held down
+        # interactor.GetShiftKey() returns 1 when pressed, otherwise 0
+        interactor = self.plotter.iren.interactor
+        is_shift_active = bool(interactor.GetShiftKey()) if hasattr(interactor, 'GetShiftKey') else False
+           
+        # use true coordinates 
+        picker = self.plotter.interactor.GetRenderWindow().GetInteractor().GetPicker()
+        click_pos = np.array(picker.GetPickPosition())[:3]
+
+        
+        # =====================================================================
+        # control point selection logic: if the user clicks on one of the 3 global control points, we handle it separately
+        # =====================================================================
+        if hasattr(self, 'global_control_pts') and self.global_control_pts is not None:
+            # distance check to find the closest control point to the click position
+            diff_ctrl = self.global_control_pts - click_pos
+            dist_sq_ctrl = np.sum(diff_ctrl**2, axis=1)
+            closest_ctrl_idx = np.argmin(dist_sq_ctrl)
+            min_ctrl_dist = np.sqrt(dist_sq_ctrl[closest_ctrl_idx])
+            
+            # The click hits the pink/yellow sphere precisely
+            if min_ctrl_dist < 0.3:
+                # TOGGLE LOGIC: If this exact point was already selected -> deselect it!
+                if getattr(self, 'active_control_point_idx', None) == closest_ctrl_idx:
+                    self.active_control_point_idx = None
+                    # reset the transformation mode and axis lock to None to return to regular interaction
+                    if getattr(self, 'transform_mode', None) == 'C':
+                        self.transform_mode = None
+                        self.axis_lock = None
+                    self.lineEdit.setText("Control Point deselected. Regular interaction active.")
+                
+                else:
+                    # activate the clicked control point and store its index for future reference
+                    self.active_control_point_idx = closest_ctrl_idx
+                    # We remember the start positions in case the user drags immediately
+                    self.initial_control_pts = np.copy(self.global_control_pts)
+                    self.lineEdit.setText(f"Control Point {closest_ctrl_idx + 1} focused. Press X, Y, Z for local axis lock or drag to move.")
+                
+                # update the 3D viewer to reflect the selection state of the control points
+                self._redraw_and_render(self.data_, clear=True)
+                return # IMPORTANT: Skip the molecular atom selection entirely!
+
+        # get corresponding dataset
+        all_coords = np.array(self.data_.atom_points[self.id])
+
+        # distance Check
+        diff = all_coords - click_pos
+        dist_sq = np.sum(diff**2, axis=1)
+        picked_atom_idx = np.argmin(dist_sq)
+
+        # 2. Logic switch for the two color planes
+        if is_shift_active:
+            # PINK PLANE: movable branch for torsion
+            if picked_atom_idx in self.rosa_highlight_ids:
+                self.rosa_highlight_ids.remove(picked_atom_idx)
+            else:
+                # prevent duplicates in the list of highlighted atoms
+                #if picked_atom_idx not in self.highlight_ids:
+                self.rosa_highlight_ids.append(picked_atom_idx)
+        else:
+            # YELLOW PLANE: the rigid bond axis (max 2 atoms for scenario 2)
+            if picked_atom_idx in self.highlight_ids:
+                self.highlight_ids.remove(picked_atom_idx)
+            else:
+                self.highlight_ids.append(picked_atom_idx)
+        
+        self._redraw_and_render(self.data_)
+
+        self.update_geometry_output()
+
+        # --- FIX: Immediately pass focus back to the Qt main window after the click ---
+        self.activateWindow()
+        self.setFocus()
+
+    def _show_reorder_success_box(self, temp_key):
+        """Called later and forces PyVista to reload the trackball style!"""
+        QtWidgets.QMessageBox.information(
+            self, 
+            "Re-Ordering Finished", 
+            f"Atom sequence for all {len(self.data_.atom_types[self.id])} atoms\n"
+            f"successfully re-ordered, and this single step has been copied\n"
+            f"to the new dataset: {temp_key}."
+        )
+        
+        # 1. Hauptfenster im Betriebssystem nach vorne holen
+        self.activateWindow()
+        self.raise_()
+        self.setFocus()
+        
+        # 2. DER ABSOLUTE RESET-HAMMER:
+        # We force PyVista to reapply the default camera rotation mode (trackball)
+        # to the VTK window. This kills any stuck picker mode!
+        if hasattr(self.plotter, 'enable_trackball_style'):
+            self.plotter.enable_trackball_style()
+        
+        # 3. wake up the interactor to ensure it is ready for new events
+        if hasattr(self.plotter, 'iren') and self.plotter.iren is not None:
+            self.plotter.iren.initialize()
+            
+        self.plotter.render()
+
+    def update_geometry_output(self):
+        count = len(self.highlight_ids)
+
+        if count == len(self.data_.atom_types[self.id]) and count > 1:
+            if not getattr(self, 'reordering_active', False):
+                return
+
+            mapping = self.highlight_ids
+
+            # create new molecule object 
+            # all steps are reordered!!!
+            #temp_types = [step_types[mapping] for step_types in self.data_.atom_types]
+            #temp_points = [step_points[mapping] for step_points in self.data_.atom_points]
+
+            # create new mol object only with active step:
+            temp_types = [self.data_.atom_types[self.id][mapping]]
+            temp_points = [self.data_.atom_points[self.id][mapping]]
+            temp_energies = [self.data_.energies[self.id]]
+            
+            temp_key = self.create_new_name(base_name=f"{self.data_.name}_reordered")
+            
+            temp_data = MoleculeData(
+                type='new_unsaved',
+                name=temp_key,
+                atom_types=temp_types,
+                atom_points=temp_points,
+                energies=temp_energies
+            )
+            self.create_new_molecule(temp_key, temp_data)
+            #####
+
+            self.reordering_active = False
+            self.highlight_ids=[]
+            self._redraw_and_render(self.data_)
+
+            # --- DER ENTSCHEIDENDE GENERATIONEN-FIX ---
+            # delayed call to show the success message box after the GUI has fully processed the re-ordering
+            QtCore.QTimer.singleShot(0, lambda: self._show_reorder_success_box(temp_key))
+
+        # 0 atoms selected
+        if count == 0:
+            self.label.setText("No selection")
+            self.lineEdit.setText("")
+            return
+
+        # Retrieve the coordinates of the selected atoms from the current IRC step
+        coords = [np.array(self.data_.atom_points[self.id][idx]) for idx in self.highlight_ids]
+
+        # 1 atom selected: show coordinates
+        if count == 1:
+            id1 = self.highlight_ids[0]
+            c = coords[0]
+            self.label.setText(f"Coordinates (ID {id1}) X: {c[0]:.3f} | Y: {c[1]:.3f} | Z: {c[2]:.3f}")
+
+        # 2 atoms selected: distance
+        elif count == 2:
+            id1, id2 = self.highlight_ids
+            distance = np.linalg.norm(coords[0] - coords[1])
+            self.label.setText(f"Distance (ID {id1}, {id2}) {distance:.3f} Å")
+
+        # 3 atoms selected: bond angle
+        elif count == 3:
+            id1, id2, id3 = self.highlight_ids
+            # vectors from the central atom (id2) to the other two atoms (id1 and id3)
+            v1 = coords[0] - coords[1]  # B -> A
+            v2 = coords[2] - coords[1]  # B -> C
+            
+            cos_angle = np.dot(v1, v2) / (np.linalg.norm(v1) * np.linalg.norm(v2))
+            angle = np.degrees(np.arccos(np.clip(cos_angle, -1.0, 1.0)))
+            
+            self.label.setText(f"Angle (ID {id1}-{id2}-{id3}) {angle:.2f}°")
+
+        # 4 atoms selected: dihedral angle
+        elif count == 4:
+            id1, id2, id3, id4 = self.highlight_ids
+            b0 = -1.0 * (coords[1] - coords[0])
+            b1 = coords[2] - coords[1]
+            b2 = coords[3] - coords[2]
+
+            n1 = np.cross(b0, b1)
+            n2 = np.cross(b1, b2)
+            
+            n1 /= np.linalg.norm(n1)
+            n2 /= np.linalg.norm(n2)
+            
+            m1 = np.cross(n1, b1 / np.linalg.norm(b1))
+            x = np.dot(n1, n2)
+            y = np.dot(m1, n2)
+            dihedral = np.degrees(np.arctan2(y, x))
+            dihedral = (dihedral + 180.0)%180.0 - 180.0
+            
+            self.label.setText(f"Dihedral (ID {id1}-{id2}-{id3}-{id4}) {dihedral:.2f}°")
+
+    def change_atom_clicked(self):
+        count = len(self.highlight_ids)
+        if count != 1:
+            return
+
+        # 1. retrieve the new element symbol from the GUI and get its atomic number
+        symbol = self.atom_box.currentText()
+        at_num = SYMBOL_TO_Z.get(symbol, 0)
+        
+        if at_num == 0:
+            print("Fehler: Unbekanntes Elementsymbol!")
+            return
+            
+        new_cov_radius = cov_radii.get(at_num, default_radius)
+
+        self.check_temp_key() # no change on imported structures --> triggers new molecule
+        picked_atom_idx = self.highlight_ids[0]
+
+        # 2. CALCULATE ADAPTIVE BOND LENGTH
+        all_coords = self.data_.atom_points[self.id]
+        all_types = self.data_.atom_types[self.id]
+        
+        if len(all_coords) > 1:
+            # Position of the atom to be changed
+            pos_A = all_coords[picked_atom_idx]
+            
+            # Calculate distances to ALL other atoms to find the direct bonding partner
+            diffs = all_coords - pos_A
+            dists_sq = np.sum(diffs**2, axis=1)
+            
+            # Set the atom's own index to infinity so it does not choose itself as a neighbor
+            dists_sq[picked_atom_idx] = np.inf
+            neighbor_idx = np.argmin(dists_sq)
+            
+            # positions and types of the nearest neighbor
+            pos_B = all_coords[neighbor_idx]
+            neighbor_at_num = all_types[neighbor_idx]
+            neighbor_cov_radius = cov_radii.get(neighbor_at_num, default_radius)
+            
+            # calculate the vector from the neighbor to the picked atom and its current distance and normalized direction
+            vector_BA = pos_A - pos_B
+            current_dist = np.linalg.norm(vector_BA)
+            
+            if current_dist > 0.001:
+                direction_vector = vector_BA / current_dist
+                
+                # Determine the new ideal bond length
+                ideal_dist = neighbor_cov_radius + new_cov_radius
+                
+                # change the position of the picked atom to maintain the ideal bond length with its neighbor
+                self.data_.atom_points[self.id][picked_atom_idx] = pos_B + direction_vector * ideal_dist
+
+        # 3. TYP-MANIPULATION
+        self.data_.atom_types[self.id][picked_atom_idx] = at_num
+
+        # Reset the selection
+        self.highlight_ids = []
+        # Update Dictionary
+        self.dataset_dict[self.data_.name] = self.data_
+        # 4. RE-DRAW IN PYVISTA
+        self._redraw_and_render(self.data_)
+
+    def delete_atom_clicked(self):
+        if not self.highlight_ids:
+            return
+        self.check_temp_key()
+
+        all_coords = np.array(self.data_.atom_points[self.id], dtype=np.float64)
+        all_types = np.array(self.data_.atom_types[self.id])
+        num_atoms = len(all_coords)
+
+        # generate a bond list for the current molecule to understand connectivity
+        bond_list = get_bond_list(all_coords, all_types)
+        count = len(self.highlight_ids)
+
+        if count > 1: 
+            # Multi-delete (no geometry relaxation)
+            self.data_.atom_points[self.id] = np.delete(all_coords, self.highlight_ids, axis=0)
+            self.data_.atom_types[self.id] = np.delete(all_types, self.highlight_ids, axis=0)
+            self.highlight_ids = []
+            self.dataset_dict[self.data_.name] = self.data_
+            self._redraw_and_render(self.data_)
+        else: 
+            # === TARGETED DELETION OF A SINGLE ATOM (with geometry relaxation) ===
+            del_idx = self.highlight_ids[0]
+
+            # 1. Find the central atom to which the atom to be deleted is attached
+            center_idx = None
+            for b in bond_list:
+                _, u, v = b
+                if u == del_idx:
+                    center_idx = v
+                    break
+                elif v == del_idx:
+                    center_idx = u
+                    break
+
+            # Remove the atom from the arrays
+            all_coords = np.delete(all_coords, del_idx, axis=0)
+            all_types = np.delete(all_types, del_idx, axis=0)
+            num_atoms = len(all_coords)
+
+            # in case of an isolated atom (no bonds), we simply update the molecule without any geometry relaxation
+            if center_idx is None:
+                self.data_.atom_points[self.id] = all_coords
+                self.data_.atom_types[self.id] = all_types
+                self.highlight_ids = []
+                self.dataset_dict[self.data_.name] = self.data_
+                self._redraw_and_render(self.data_)
+                return
+
+            # Since an element was deleted, indices greater than del_idx must be reduced by 1
+            if center_idx > del_idx:
+                center_idx -= 1
+
+            # Build a fresh bond_list for the reduced system
+            bond_list = get_bond_list(all_coords, all_types)
+            pos_C = all_coords[center_idx]
+
+            # calculate the remaining neighbors of the central atom after deletion
+            rem_neighbors = []
+            for b in bond_list:
+                _, u, v = b
+                if u == center_idx:
+                    rem_neighbors.append(v)
+                elif v == center_idx:
+                    rem_neighbors.append(u)
+
+            # === NEW LOGIC: GEOMETRY RETREAT BASED ON THE ORIGINAL STATE ===
+            # We determine how many neighbors the central atom had BEFORE deletion
+            # Since the deleted atom has already been removed from all_coords, the 
+            # number of neighbors BEFORE deletion is exactly: len(rem_neighbors) + 1
+            num_neighbors_before = len(rem_neighbors) + 1
+
+            # Case A: came from 5 neighbors (trigonal bipyramidal) -> back to 4 neighbors (sp3 tetrahedral, 109.5°)
+            if num_neighbors_before == 5:
+                idx_1, idx_2, idx_3 = rem_neighbors[0], rem_neighbors[1], rem_neighbors[2]
+                scores = []
+                for idx in [idx_1, idx_2, idx_3]:
+                    sub_len = len(self._get_substituent_indices(center_idx, idx, bond_list, num_atoms))
+                    scores.append((int(all_types[idx]) * 1000 + sub_len, idx))
+                scores.sort(key=lambda x: x[0], reverse=True)
+                
+                idx_heavy1 = scores[0][1]
+                idx_heavy2 = scores[1][1]
+                idx_light  = scores[2][1]
+
+                v_h1 = all_coords[idx_heavy1] - pos_C
+                v_h2 = all_coords[idx_heavy2] - pos_C
+                v_h1_n = v_h1 / np.linalg.norm(v_h1)
+                v_h2_n = v_h2 / np.linalg.norm(v_h2)
+                
+                plane_normal = np.cross(v_h1_n, v_h2_n)
+                plane_normal_norm = plane_normal / np.linalg.norm(plane_normal) if np.linalg.norm(plane_normal) > 0.001 else np.array([0.0, 0.0, 1.0])
+                mid_heavy_vec = -(v_h1_n + v_h2_n)
+                mid_heavy_vec /= np.linalg.norm(mid_heavy_vec)
+
+                v_light_target = mid_heavy_vec 
+
+                sub_light_indices = self._get_substituent_indices(center_idx, idx_light, bond_list, num_atoms)
+                v_light_old = all_coords[idx_light] - pos_C
+                v_light_old_n = v_light_old / np.linalg.norm(v_light_old)
+                
+                v_cross = np.cross(v_light_old_n, v_light_target)
+                v_dot = np.dot(v_light_old_n, v_light_target)
+                v_s = np.linalg.norm(v_cross)
+                
+                if v_s > 0.001:
+                    vx = np.array([[0.0, -v_cross[2], v_cross[1]], 
+                                   [v_cross[2], 0.0, -v_cross[0]], 
+                                   [-v_cross[1], v_cross[0], 0.0]])
+                    R = np.eye(3) + vx + np.dot(vx, vx) * ((1.0 - v_dot) / (v_s**2))
+                    for idx in sub_light_indices:
+                        all_coords[idx] = np.dot(R, all_coords[idx] - pos_C) + pos_C
+
+            # Case B: came from 4 neighbors (tetrahedral) -> back to 3 neighbors (sp2 trigonal planar, 120°)
+            elif num_neighbors_before == 4:
+                idx_1, idx_2, idx_3 = rem_neighbors[0], rem_neighbors[1], rem_neighbors[2]
+                
+                # position all three neighbors relative to the central atom (in plane)
+                v1 = all_coords[idx_1] - pos_C
+                v2 = all_coords[idx_2] - pos_C
+                v3 = all_coords[idx_3] - pos_C
+                v1_n = v1 / np.linalg.norm(v1)
+                v2_n = v2 / np.linalg.norm(v2)
+                
+                plane_normal = np.cross(v1_n, v2_n)
+                plane_normal_norm = plane_normal / np.linalg.norm(plane_normal) if np.linalg.norm(plane_normal) > 0.001 else np.array([0.0, 0.0, 1.0])
+                
+                # force the remaining two substituents to be exactly 120° apart in the plane defined by the first substituent and the plane normal
+                def rotate_around_axis(vector, axis, angle_deg):
+                    rad = np.radians(angle_deg)
+                    c, s = np.cos(rad), np.sin(rad)
+                    ux = np.array([[0.0, -axis[2], axis[1]], [axis[2], 0.0, -axis[0]], [-axis[1], axis[0], 0.0]])
+                    return c * vector + s * np.cross(axis, vector) + (1 - c) * np.dot(axis, vector) * axis
+
+                # We take v1 as the fixed anchor and fan out v2 and v3 on a 120° grid
+                v2_target = rotate_around_axis(v1_n, plane_normal_norm, 120)
+                v3_target = rotate_around_axis(v1_n, plane_normal_norm, -120)
+                
+                for idx_sub, v_target in [(idx_2, v2_target), (idx_3, v3_target)]:
+                    sub_indices = self._get_substituent_indices(center_idx, idx_sub, bond_list, num_atoms)
+                    v_old = all_coords[idx_sub] - pos_C
+                    v_old_n = v_old / np.linalg.norm(v_old)
+                    v_cross = np.cross(v_old_n, v_target)
+                    v_dot = np.dot(v_old_n, v_target)
+                    v_s = np.linalg.norm(v_cross)
+                    if v_s > 0.001:
+                        vx = np.array([[0.0, -v_cross[2], v_cross[1]], [v_cross[2], 0.0, -v_cross[0]], [-v_cross[1], v_cross[0], 0.0]])
+                        R = np.eye(3) + vx + np.dot(vx, vx) * ((1.0 - v_dot) / (v_s**2))
+                        for idx in sub_indices:
+                            all_coords[idx] = np.dot(R, all_coords[idx] - pos_C) + pos_C
+
+            # Case C: came from 3 neighbors (trigonal planar) -> back to 2 neighbors (sp-linear, stretch to 180° perfectly)
+            elif num_neighbors_before == 3:
+                idx_remain1, idx_remain2 = rem_neighbors[0], rem_neighbors[1]
+                
+                # use the heavier substituent as the anchor and force the lighter one to be exactly opposite
+                v1 = all_coords[idx_remain1] - pos_C
+                v1_n = v1 / np.linalg.norm(v1)
+                
+                # The second fragment must be forced to exactly 180° opposite (alkyne linearization)
+                v2_target = -1.0 * v1_n
+                sub2_indices = self._get_substituent_indices(center_idx, idx_remain2, bond_list, num_atoms)
+                
+                v2_old = all_coords[idx_remain2] - pos_C
+                v2_old_n = v2_old / np.linalg.norm(v2_old)
+                
+                v_cross = np.cross(v2_old_n, v2_target)
+                v_dot = np.dot(v2_old_n, v2_target)
+                v_s = np.linalg.norm(v_cross)
+                
+                if v_s > 0.001:
+                    vx = np.array([[0.0, -v_cross[2], v_cross[1]], 
+                                   [v_cross[2], 0.0, -v_cross[0]], 
+                                   [-v_cross[1], v_cross[0], 0.0]])
+                    R = np.eye(3) + vx + np.dot(vx, vx) * ((1.0 - v_dot) / (v_s**2))
+                    for idx in sub2_indices:
+                        all_coords[idx] = np.dot(R, all_coords[idx] - pos_C) + pos_C
+                else:
+                    dist2 = np.linalg.norm(v2)
+                    all_coords[idx_remain2] = pos_C + v2_target * dist2
+
+            # Write arrays back
+            self.data_.atom_points[self.id] = all_coords
+            self.data_.atom_types[self.id] = all_types
+            self.highlight_ids = []
+            self.dataset_dict[self.data_.name] = self.data_
+            self._redraw_and_render(self.data_, reset=False)
+
+    def change_atom_type_only(self):
+        """Only swaps the element symbol while keeping the 3D coordinates fixed."""
+        if not self.highlight_ids:
+            return
+
+        # get element symbol from the GUI and convert to atomic number
+        symbol = self.atom_box.currentText()
+        at_num = SYMBOL_TO_Z.get(symbol, 0)
+        
+        if at_num == 0:
+            print("Fehler: Unbekanntes Elementsymbol!")
+            return
+
+        self.check_temp_key()
+        picked_atom_idx = self.highlight_ids[0]
+
+        # only change the atom type without altering the coordinates
+        self.data_.atom_types[self.id][picked_atom_idx] = at_num
+        # Update Dictionary
+        self.dataset_dict[self.data_.name] = self.data_
+        self.highlight_ids = []
+        # Re-Draw 
+        self._redraw_and_render(self.data_)
+
+    def _get_substituent_indices(self, center_idx, neighbor_idx, bond_list, num_atoms):
+        """Finds all atoms attached to the neighboring atom (substituent island),
+
+        without taking the path back to the central atom."""
+        
+        # Extract the raw indices from your bond_list [[2, i, j], ...]
+        adj = {i: [] for i in range(num_atoms)}
+        for b in bond_list:
+            _, u, v = b  # unpack the structure: [2, i, j]
+            adj[u].append(v)
+            adj[v].append(u)
+            
+        visited = {center_idx, neighbor_idx}
+        queue = deque([neighbor_idx])
+        substituent_atoms = [neighbor_idx]
+        
+        while queue:
+            curr = queue.popleft()
+            for nxt in adj[curr]:
+                if nxt not in visited:
+                    visited.add(nxt)
+                    queue.append(nxt)
+                    substituent_atoms.append(nxt)
+                    
+        return substituent_atoms
+
+    def add_atom_clicked(self):
+        # 1. get the new atom type from the GUI and convert to atomic number
+        symbol = self.atom_box.currentText()
+        new_at_num = SYMBOL_TO_Z.get(symbol, 0)
+        #if new_at_num == 0: return
+
+        # === NEW: CHECK FOR EMPTY SPACE ===
+        # Falls keine Datei geladen ist (self.data_ ist None oder existiert nicht)
+        if not hasattr(self, 'data_') or self.data_ is None:
+            
+            # create a new molecule with a single atom at the origin
+            single_step_types = [np.array([new_at_num], dtype=int)]
+            single_step_points = [np.array([[0.0, 0.0, 0.0]], dtype=float)]
+            single_step_energies = [0.0]
+            temp_key = self.create_new_name()
+
+            temp_data = MoleculeData(
+                type='new_unsaved',
+                name=temp_key,
+                atom_types=single_step_types,
+                atom_points=single_step_points,
+                energies=single_step_energies
+            )
+            
+            self.create_new_molecule(temp_key, temp_data)
+            self.plot_picked(self.data_, 0)
+
+            return
+            
+        count = len(self.highlight_ids)
+        # For coordinated attachment, exactly ONE central atom must be selected
+        if count != 1:
+            print("Please select exactly one central atom to which the new atom should be attached!")
+            return
+        
+        new_cov_radius = cov_radii.get(new_at_num, default_radius)
+
+        self.check_temp_key() #####
+        center_idx = self.highlight_ids[0]
+
+        all_coords = self.data_.atom_points[self.id]
+        all_types = self.data_.atom_types[self.id]
+
+        pos_C = all_coords[center_idx] # central atom position
+        center_at_num = all_types[center_idx]
+        center_cov_radius = cov_radii.get(center_at_num, default_radius)
+        
+        # ideal bond length is the sum of the covalent radii of the central atom and the new atom
+        ideal_bond_len = center_cov_radius + new_cov_radius
+
+        # 2. SIMPLIFIED SEARCH VIA THE BOND_LIST
+        neighbor_vectors = []
+        neighbor_indices = []  # save the indices of the neighbors for later use
+        bond_list = get_bond_list(self.data_.atom_points[self.id], self.data_.atom_types[self.id])
+                                
+        for b in bond_list:
+            _, u, v = b  # unpack the structure: [2, i, j]
+            if u == center_idx:
+                neighbor_indices.append(v)
+            elif v == center_idx:
+                neighbor_indices.append(u)
+
+        # calculate direction vectors from the found indices
+        for idx in neighbor_indices:
+            diff = all_coords[idx] - pos_C
+            dist = np.linalg.norm(diff)
+            if dist > 0.001:
+                neighbor_vectors.append(diff / dist)
+
+        num_neighbors = len(neighbor_vectors)
+        new_direction = np.array([0.0, 0.0, 1.0]) # Fallback
+
+        # =====================================================================
+        # BRANCH: Intelligent geometry completion (VSEPR)
+        # =====================================================================
+        
+        # Case 1: exactly 1 existing neighbor -> linear (180°) or tetrahedral (109.5°) depending on the central atom's hybridization
+        if num_neighbors == 1:
+            v1 = np.array(neighbor_vectors[0]).flatten()
+            if center_at_num == 6:
+                ortho = np.cross(v1, [0.0, 0.0, 1.0])
+                if np.linalg.norm(ortho) < 0.001:
+                    ortho = np.cross(v1, [0.0, 1.0, 0.0])
+                ortho /= np.linalg.norm(ortho)
+                new_direction = (-1.0/3.0) * v1 + (math.sqrt(8.0)/3.0) * ortho
+                new_direction /= np.linalg.norm(new_direction)
+            else:
+                new_direction = -v1
+
+        # Case 2: exactly 2 existing neighbors -> perfectly trigonal planar (120°) via the PCA plane
+        elif num_neighbors == 2:
+            idx_1 = neighbor_indices[0]
+            idx_2 = neighbor_indices[1]
+            
+            # --- 1. PRIORITY CHECK (which fragment is the heavy one?) ---
+            # We calculate island sizes to decide when elements are the same (e.g. C)
+            num_atoms = len(all_coords)
+            len_sub1 = len(self._get_substituent_indices(center_idx, idx_1, bond_list, num_atoms))
+            len_sub2 = len(self._get_substituent_indices(center_idx, idx_2, bond_list, num_atoms))
+            
+            # Score based on atomic number (type) and branch size
+            score1 = int(all_types[idx_1]) * 1000 + len_sub1
+            score2 = int(all_types[idx_2]) * 1000 + len_sub2
+            
+            if score1 >= score2:
+                idx_heavy, idx_light = idx_1, idx_2
+            else:
+                idx_heavy, idx_light = idx_2, idx_1
+                
+            # Basis-Richtungsvektor zum schweren Fragment (bleibt FIX)
+            v_heavy = all_coords[idx_heavy] - pos_C
+            v_heavy_norm = v_heavy / np.linalg.norm(v_heavy)
+            
+            # --- 2. OBTAIN THE PHOENIX PLANE FROM THE PRINCIPAL AXES ---
+            # calculate the covariance matrix of the three points (central atom + two neighbors), see cuboid
+            center_mass = np.mean(all_coords, axis=0)
+            shifted = all_coords - center_mass
+            cov_matrix = np.cov(shifted, rowvar=False)
+            _, eigenvectors = np.linalg.eigh(cov_matrix) # columns are the principal axes
+            
+            # look for the axis that is most perpendicular to the heavy vector to span a stable plane normal.
+            best_dot = 1.0
+            plane_normal = np.array([0.0, 0.0, 1.0]) # Fallback
+            
+            for col in range(3):
+                axis = eigenvectors[:, col]
+                dot_val = abs(np.dot(axis, v_heavy_norm))
+                if dot_val < best_dot:
+                    best_dot = dot_val
+                    # The cross product of v_heavy and this axis gives the perfect normal of the molecular plane
+                    cross_vec = np.cross(v_heavy_norm, axis)
+                    if np.linalg.norm(cross_vec) > 0.001:
+                        plane_normal = cross_vec / np.linalg.norm(cross_vec)
+
+            # --- 3. compute the rotation matrices for the light atom and the new atom to achieve the desired 120° geometry ---
+            # light atom rotates around the plane normal by +120° (+2π/3 rad)
+            rad_light = np.radians(120.0)
+            c_l, s_l = np.cos(rad_light), np.sin(rad_light)
+            ux_l = np.array([[0, -plane_normal[2], plane_normal[1]], 
+                             [plane_normal[2], 0, -plane_normal[0]], 
+                             [-plane_normal[1], plane_normal[0], 0]])
+            R_light = c_l * np.eye(3) + s_l * ux_l + (1 - c_l) * np.outer(plane_normal, plane_normal)
+            
+            # new atom rotates around the plane normal by -120° (-2π/3 rad)
+            rad_new = np.radians(-120.0)
+            c_n, s_n = np.cos(rad_new), np.sin(rad_new)
+            ux_n = np.array([[0, -plane_normal[2], plane_normal[1]], 
+                             [plane_normal[2], 0, -plane_normal[0]], 
+                             [-plane_normal[1], plane_normal[0], 0]])
+            R_new = c_n * np.eye(3) + s_n * ux_n + (1 - c_n) * np.outer(plane_normal, plane_normal)
+
+            # --- 4. SET THE TARGET DIRECTION FOR THE NEW ATOM HERE ---
+            new_direction = np.dot(R_new, v_heavy_norm)
+            new_direction /= np.linalg.norm(new_direction)
+
+            # --- 5. rotate the light atom's substituent island rigidly to align with the new ideal direction ---
+            sub_light_indices = self._get_substituent_indices(center_idx, idx_light, bond_list, num_atoms)
+            
+            # save the distance from the central atom to the light atom before rotation
+            dist_light = np.linalg.norm(all_coords[idx_light] - pos_C)
+            # Ideal new direction vector for the light atom
+            v_light_ideal = np.dot(R_light, v_heavy_norm)
+            v_light_ideal /= np.linalg.norm(v_light_ideal)
+            
+            # Compute the required rotation matrix to align the old branch exactly onto v_light_ideal
+            v_light_old = all_coords[idx_light] - pos_C
+            v_light_old_norm = v_light_old / np.linalg.norm(v_light_old)
+            
+            v_cross = np.cross(v_light_old_norm, v_light_ideal)
+            v_dot = np.dot(v_light_old_norm, v_light_ideal)
+            v_s = np.linalg.norm(v_cross)
+            
+            if v_s > 0.001:
+                vx = np.array([[0, -v_cross[2], v_cross[1]], [v_cross[2], 0, -v_cross[0]], [-v_cross[1], v_cross[0], 0]])
+                R_ast = np.eye(3) + vx + np.dot(vx, vx) * ((1 - v_dot) / (v_s**2))
+                
+                # stiffly rotate the entire light substituent branch rigidly around the central atom to align with the ideal direction
+                for idx in sub_light_indices:
+                    local_pos = all_coords[idx] - pos_C
+                    all_coords[idx] = np.dot(R_ast, local_pos) + pos_C
+            else:
+                # If it happens to already be perfect, force the exact position for H
+                all_coords[idx_light] = pos_C + v_light_ideal * dist_light
+
+        # case 3: exactly 3 existing neighbors -> out-of-plane adjustment (sp3 tetrahedral, 109.5°)
+        elif num_neighbors == 3:
+            idx_1 = neighbor_indices[0]
+            idx_2 = neighbor_indices[1]
+            idx_3 = neighbor_indices[2]
+            
+            num_atoms = len(all_coords)
+            
+            # --- 1. SELECTION BY TOPOLOGICAL PRIORITY ---
+            len_sub1 = len(self._get_substituent_indices(center_idx, idx_1, bond_list, num_atoms))
+            len_sub2 = len(self._get_substituent_indices(center_idx, idx_2, bond_list, num_atoms))
+            len_sub3 = len(self._get_substituent_indices(center_idx, idx_3, bond_list, num_atoms))
+            
+            # Calculate the score: atomic number * 1000 + island size
+            scores = [
+                (int(all_types[idx_1]) * 1000 + len_sub1, idx_1),
+                (int(all_types[idx_2]) * 1000 + len_sub2, idx_2),
+                (int(all_types[idx_3]) * 1000 + len_sub3, idx_3)
+            ]
+            # Sort in descending order (highest priority first)
+            scores.sort(key=lambda x: x[0], reverse=True)
+            
+            idx_heavy1 = scores[0][1]  # Highest priority (fixed reference 1)
+            idx_heavy2 = scores[1][1]  # Second-highest priority (fixed reference 2)
+            idx_light  = scores[2][1]  # Niedrigste Prio (WIRD BEWEGT)
+
+            # --- 2. determine the plane defined by the two heaviest substituents
+            v_h1 = all_coords[idx_heavy1] - pos_C
+            v_h2 = all_coords[idx_heavy2] - pos_C
+            v_h1_n = v_h1 / np.linalg.norm(v_h1)
+            v_h2_n = v_h2 / np.linalg.norm(v_h2)
+            
+            # cross product to get the normal vector of the plane defined by the two heavy substituents
+            plane_normal = np.cross(v_h1_n, v_h2_n)
+            if np.linalg.norm(plane_normal) > 0.001:
+                plane_normal_norm = plane_normal / np.linalg.norm(plane_normal)
+            else:
+                plane_normal_norm = np.array([0.0, 0.0, 1.0])
+                
+            # angle bisector of the two heavy substituents (points "out" of the plane)
+            mid_heavy_vec = -(v_h1_n + v_h2_n)
+            mid_heavy_vec /= np.linalg.norm(mid_heavy_vec)
+
+            # --- 3. EXAKTE OUT-OF-PLANE-AUSLENKUNG (DIEDER) BERECHNEN ---
+            # in a perfect tetrahedral geometry, the angle between the plane of the two heavy substituents and the new substituent is approximately 54.74°
+            out_of_plane_angle = np.radians(54.74)
+            cos_out = np.cos(out_of_plane_angle)
+            sin_out = np.sin(out_of_plane_angle)
+            
+            # the new substituent's direction is a combination of the mid_heavy_vec and the plane normal, scaled by the cosine and sine of the out-of-plane angle
+            new_direction = cos_out * mid_heavy_vec + sin_out * plane_normal_norm
+            new_direction /= np.linalg.norm(new_direction)
+            
+            # the light substituent's target direction is the opposite of the new substituent's direction, ensuring proper tetrahedral geometry
+            v_light_target = cos_out * mid_heavy_vec - sin_out * plane_normal_norm
+            v_light_target /= np.linalg.norm(v_light_target)
+
+            # --- 4. stiffly rotate the light substituent's branch to align with the new target direction ---
+            sub_light_indices = self._get_substituent_indices(center_idx, idx_light, bond_list, num_atoms)
+            dist_light = np.linalg.norm(all_coords[idx_light] - pos_C)
+            
+            v_light_old = all_coords[idx_light] - pos_C
+            v_light_old_n = v_light_old / np.linalg.norm(v_light_old)
+            
+            # calculate the rotation matrix to align the old light substituent direction with the new target direction
+            v_cross = np.cross(v_light_old_n, v_light_target)
+            v_dot = np.dot(v_light_old_n, v_light_target)
+            v_s = np.linalg.norm(v_cross)
+            
+            if v_s > 0.001:
+                vx = np.array([[0, -v_cross[2], v_cross[1]], 
+                               [v_cross[2], 0, -v_cross[0]], 
+                               [-v_cross[1], v_cross[0], 0]])
+                R_light_ast = np.eye(3) + vx + np.dot(vx, vx) * ((1 - v_dot) / (v_s**2))
+                
+                # rotate the entire light substituent branch rigidly around the central atom to align with the ideal direction
+                for idx in sub_light_indices:
+                    local_pos = all_coords[idx] - pos_C
+                    all_coords[idx] = np.dot(R_light_ast, local_pos) + pos_C
+            else:
+                # fallback: if already aligned, just set the exact position for the light substituent
+                all_coords[idx_light] = pos_C + v_light_target * dist_light
+
+        # Case 4: exactly 4 existing neighbors -> transition from sp3 (tetrahedral) to sp3d (trigonal bipyramidal, 5-coordinate)
+        elif num_neighbors == 4:
+            idxs = [neighbor_indices[i] for i in range(4)]
+            num_atoms = len(all_coords)
+            
+            # 1. Calculate priorities
+            scores = []
+            for idx in idxs:
+                sub_len = len(self._get_substituent_indices(center_idx, idx, bond_list, num_atoms))
+                scores.append((int(all_types[idx]) * 1000 + sub_len, idx))
+            scores.sort(key=lambda x: x, reverse=True)
+            
+            # The two heaviest form the axial axis, the two lighter ones form the equatorial plane
+            idx_ax1 = scores[0][1]
+            idx_ax2 = scores[1][1]
+            idx_eq1 = scores[2][1]
+            idx_eq2 = scores[3][1]
+            
+            # --- 2. DEFINE THE AXIAL LINEAR AXIS ---
+            # We take the vector to the heaviest fragment as the absolute rigid base
+            v_ax1 = all_coords[idx_ax1] - pos_C
+            v_ax1_n = v_ax1 / np.linalg.norm(v_ax1)
+            
+            # The second axial fragment must be forced to exactly 180° opposite!
+            v_ax2_target = -1.0 * v_ax1_n
+            sub_ax2_indices = self._get_substituent_indices(center_idx, idx_ax2, bond_list, num_atoms)
+            
+            v_ax2_old = all_coords[idx_ax2] - pos_C
+            v_ax2_old_n = v_ax2_old / np.linalg.norm(v_ax2_old)
+            
+            v_cross_ax = np.cross(v_ax2_old_n, v_ax2_target)
+            v_dot_ax = np.dot(v_ax2_old_n, v_ax2_target)
+            v_s_ax = np.linalg.norm(v_cross_ax)
+            
+            if v_s_ax > 0.001:
+                vx = np.array([[0, -v_cross_ax[2], v_cross_ax[1]], 
+                               [v_cross_ax[2], 0, -v_cross_ax[0]], 
+                               [-v_cross_ax[1], v_cross_ax[0], 0]])
+                R_ax = np.eye(3) + vx + np.dot(vx, vx) * ((1 - v_dot_ax) / (v_s_ax**2))
+                for idx in sub_ax2_indices:
+                    all_coords[idx] = np.dot(R_ax, all_coords[idx] - pos_C) + pos_C
+
+            # --- 3. BUILD AND NORMALIZE THE EQUATORIAL PLANE ---
+            # We look for a stable first equatorial direction in the system
+            v_eq1_old = all_coords[idx_eq1] - pos_C
+            # project v_eq1_old flat onto the plane perpendicular to the axial axis to get a stable equatorial direction
+            v_eq1_proj = v_eq1_old - np.dot(v_eq1_old, v_ax1_n) * v_ax1_n
+            
+            if np.linalg.norm(v_eq1_proj) > 0.001:
+                v_eq1_target = v_eq1_proj / np.linalg.norm(v_eq1_proj)
+            else:
+                # fallback: if the projection is too small, we can choose an arbitrary orthogonal direction to the axial axis
+                ortho = np.cross(v_ax1_n, [0.0, 0.0, 1.0])
+                if np.linalg.norm(ortho) < 0.001:
+                    ortho = np.cross(v_ax1_n, [0.0, 1.0, 0.0])
+                v_eq1_target = ortho / np.linalg.norm(ortho)
+                
+            # helper function to rotate a vector around an arbitrary axis by a given angle
+            def rotate_around_axis(vector, axis, angle_deg):
+                rad = np.radians(angle_deg)
+                c, s = np.cos(rad), np.sin(rad)
+                ux = np.array([[0, -axis[2], axis[1]], 
+                               [axis[2], 0, -axis[0]], 
+                               [-axis[1], axis[0], 0]])
+                return c * vector + s * np.cross(axis, vector) + (1 - c) * np.dot(axis, vector) * axis
+
+            # Calculate the three equatorial directions at the perfect 120° angle
+            v_eq2_target = rotate_around_axis(v_eq1_target, v_ax1_n, 120)
+            new_direction = rotate_around_axis(v_eq1_target, v_ax1_n, -120)
+
+            # --- 4. ROTATE THE EQUATORIAL BRANCHES CLEANLY ---
+            # align Eq1
+            sub_eq1_indices = self._get_substituent_indices(center_idx, idx_eq1, bond_list, num_atoms)
+            v_eq1_old_n = v_eq1_old / np.linalg.norm(v_eq1_old)
+            v_cross1 = np.cross(v_eq1_old_n, v_eq1_target)
+            v_dot1 = np.dot(v_eq1_old_n, v_eq1_target)
+            s1 = np.linalg.norm(v_cross1)
+            if s1 > 0.001:
+                vx1 = np.array([[0, -v_cross1[2], v_cross1[1]], [v_cross1[2], 0, -v_cross1[0]], [-v_cross1[1], v_cross1[0], 0]])
+                R1 = np.eye(3) + vx1 + np.dot(vx1, vx1) * ((1 - v_dot1) / (s1**2))
+                for idx in sub_eq1_indices:
+                    all_coords[idx] = np.dot(R1, all_coords[idx] - pos_C) + pos_C
+
+            # align Eq2
+            sub_eq2_indices = self._get_substituent_indices(center_idx, idx_eq2, bond_list, num_atoms)
+            v_eq2_old = all_coords[idx_eq2] - pos_C
+            v_eq2_old_n = v_eq2_old / np.linalg.norm(v_eq2_old)
+            v_cross2 = np.cross(v_eq2_old_n, v_eq2_target)
+            v_dot2 = np.dot(v_eq2_old_n, v_eq2_target)
+            s2 = np.linalg.norm(v_cross2)
+            if s2 > 0.001:
+                vx2 = np.array([[0, -v_cross2[2], v_cross2[1]], [v_cross2[2], 0, -v_cross2[0]], [-v_cross2[1], v_cross2[0], 0]])
+                R2 = np.eye(3) + vx2 + np.dot(vx2, vx2) * ((1 - v_dot2) / (s2**2))
+                for idx in sub_eq2_indices:
+                    all_coords[idx] = np.dot(R2, all_coords[idx] - pos_C) + pos_C
+
+        # Case 5: exactly 5 existing neighbors -> transition to sp3d2 (octahedral, 6-coordinate)
+        elif num_neighbors == 5:
+            # force octahedral geometry by identifying the heaviest substituent as the rigid anchor and arranging the others accordingly
+            idxs = [neighbor_indices[i] for i in range(5)]
+            num_atoms = len(all_coords)
+            
+            scores = []
+            for idx in idxs:
+                sub_len = len(self._get_substituent_indices(center_idx, idx, bond_list, num_atoms))
+                scores.append((int(all_types[idx]) * 1000 + sub_len, idx))
+            scores.sort(key=lambda x: x[0], reverse=True)
+            
+            # the heaviest substituent is chosen as the rigid anchor, and the new atom is placed exactly opposite to it to complete the octahedral axis
+            idx_anchor = scores[0][1]
+            v_anc = all_coords[idx_anchor] - pos_C
+            v_anc_n = v_anc / np.linalg.norm(v_anc)
+            
+            # The new atom is placed exactly opposite the rigid anchor to complete the octahedral axis
+            new_direction = -1.0 * v_anc_n
+            
+            # The remaining 4 substituents are pushed flat into the equatorial plane (90° to the anchor)
+            # and arranged crosswise at a 90° separation
+            ortho1 = np.cross(v_anc_n, [0.0, 0.0, 1.0])
+            if np.linalg.norm(ortho1) < 0.001:
+                ortho1 = np.cross(v_anc_n, [0.0, 1.0, 0.0])
+            ortho1 /= np.linalg.norm(ortho1)
+            ortho2 = np.cross(v_anc_n, ortho1)
+            ortho2 /= np.linalg.norm(ortho2)
+            
+            targets = [ortho1, ortho2, -ortho1, -ortho2]
+            for i in range(1, 5):
+                idx_move = scores[i][1]
+                v_target = targets[i-1]
+                sub_indices = self._get_substituent_indices(center_idx, idx_move, bond_list, num_atoms)
+                v_old = all_coords[idx_move] - pos_C
+                v_old_n = v_old / np.linalg.norm(v_old)
+                v_cross = np.cross(v_old_n, v_target)
+                v_dot = np.dot(v_old_n, v_target)
+                v_s = np.linalg.norm(v_cross)
+                if v_s > 0.001:
+                    vx = np.array([[0, -v_cross[2], v_cross[1]], [v_cross[2], 0, -v_cross[0]], [-v_cross[1], v_cross[0], 0]])
+                    R = np.eye(3) + vx + np.dot(vx, vx) * ((1 - v_dot) / (v_s**2))
+                    for idx in sub_indices:
+                        all_coords[idx] = np.dot(R, all_coords[idx] - pos_C) + pos_C
+
+        # Case 6 or more substituents -> fallback (simple radial push away from the center)
+        else:
+            # in case of 6 or more substituents, we simply push the new atom radially away from the center of mass of the existing neighbors
+            sum_vec = np.zeros(3)
+            for idx in neighbor_indices:
+                diff = all_coords[idx] - pos_C
+                if np.linalg.norm(diff) > 0.001:
+                    sum_vec += diff / np.linalg.norm(diff)
+            
+            if np.linalg.norm(sum_vec) > 0.001:
+                new_direction = -sum_vec / np.linalg.norm(sum_vec)
+            else:
+                new_direction = np.array([0.0, 0.0, 1.0])
+        
+        # 4. calculate new atom position based on the ideal bond length and the determined direction
+        new_atom_pos = pos_C + new_direction * ideal_bond_len
+
+        # 5. all_coords now contains the displaced positions of the old neighbors
+        self.data_.atom_points[self.id] = np.vstack([all_coords, new_atom_pos.reshape(1, 3)])
+        self.data_.atom_types[self.id] = np.append(all_types, new_at_num)
+        
+        # Reset the selection, 
+        self.highlight_ids = []
+        
+        # Update Dictionary
+        self.dataset_dict[self.data_.name] = self.data_
+        
+        # 6. RE-DRAW IN PYVISTA
+        self._redraw_and_render(self.data_, reset=False)
+
+    def _spawn_atom_at_coordinates(self, coords, symbol,clear=True):
+        """Spawnt ein einzelnes Atom an einer exakten 3D-Koordinate im leeren Raum."""
+        at_num = SYMBOL_TO_Z.get(symbol, 0)
+        # if at_num == 0: return
+        
+        # in case of empty space, we create a new molecule with a single atom at the clicked coordinates
+        if not hasattr(self, 'data_') or self.data_ is None:
+
+            single_step_types = [np.array([at_num], dtype=int)]
+            single_step_points = [np.array([coords], dtype=float)] # exactly at the clicked coordinates
+            single_step_energies = [0.0]
+            temp_key = self.create_new_name()
+            
+            temp_data = MoleculeData(
+                type='new_unsaved',
+                name=temp_key,
+                atom_types=single_step_types,
+                atom_points=single_step_points,
+                energies=single_step_energies
+            )
+            self.create_new_molecule(temp_key, temp_data)
+            self.plot_picked(self.data_, 0)
+
+        else:
+            self.check_temp_key()
+            # If a molecule already exists, we simply append the unbound atom to the arrays!
+            self.data_.atom_points[self.id] = np.vstack([self.data_.atom_points[self.id], coords])
+            self.data_.atom_types[self.id] = np.append(self.data_.atom_types[self.id], at_num)
+            
+            # Update Dictionary
+            self.dataset_dict[self.data_.name] = self.data_
+        # 6. RE-DRAW IN PYVISTA
+        self._redraw_and_render(self.data_, clear)
+
+    def _spawn_group_at_coordinates(self, coords, group_name):
+        """spawns a predefined group of atoms (fragment) at the clicked coordinates in 3D space."""
+        template = self.fragment_dict.get(group_name)
+        if template is None: return
+        
+        if not hasattr(self, 'data_') or self.data_ is None:
+            fragment = copy.deepcopy(template)
+            #new_points = np.delete(fragment.atom_points, fragment.replace_vector_idx, axis=0)
+            #new_types = np.delete(fragment.atom_types, fragment.replace_vector_idx, axis=0)
+            new_points = fragment.atom_points
+            new_types = fragment.atom_types
+
+            temp_key = self.create_new_name()
+            temp_data = MoleculeData(
+                type='new_unsaved',
+                name=temp_key,
+                atom_types=[new_types],
+                atom_points=[new_points],
+                energies=[0.0]
+            )
+            self.create_new_molecule(temp_key, temp_data)
+            self.plot_picked(self.data_, 0)
+
+        else:
+            # shift the fragment's coordinates to the clicked position
+            transformed_points = template.atom_points + coords
+            self.check_temp_key()
+            # Append to the existing system
+            all_coords = self.data_.atom_points[self.id]
+            all_types = self.data_.atom_types[self.id]
+            self.data_.atom_points[self.id] = np.vstack([all_coords, transformed_points])
+            self.data_.atom_types[self.id] = np.append(all_types, template.atom_types)
+            
+            # Update Dictionary
+            self.dataset_dict[self.data_.name] = self.data_
+        # 6. RE-DRAW IN PYVISTA
+        self._redraw_and_render(self.data_)
+
+    def add_group_clicked(self):
+        # 1. Retrieve the selected group template from the UI
+        group_name = self.frag_box.currentText()
+        template = self.fragment_dict.get(group_name)
+        if template is None: return
+
+        count = len(self.highlight_ids)
+
+        # Deep copy of the fragment for this operation
+        fragment = copy.deepcopy(template)
+
+        # === CHECK FOR EMPTY SPACE ===
+        if not hasattr(self, 'data_') or self.data_ is None:
+            new_points = fragment.atom_points
+            new_types = fragment.atom_types
+            single_step_types = [new_types]
+            single_step_points = [new_points]
+            single_step_energies = [0.0]
+            temp_key = self.create_new_name()
+
+            temp_data = MoleculeData(
+                type='new_unsaved',
+                name=temp_key,
+                atom_types=single_step_types,
+                atom_points=single_step_points,
+                energies=single_step_energies
+            )
+            self.create_new_molecule(temp_key, temp_data)
+            self.plot_picked(self.data_, 0)
+            return
+
+        all_coords = np.array(self.data_.atom_points[self.id], dtype=np.float64)
+        all_types = np.array(self.data_.atom_types[self.id])
+
+        # === VARIANTE A: LEERER RAUM / NICHTS MARKIERT ===
+        if count == 0 or len(all_coords) == 0:
+            new_points = fragment.atom_points
+            new_types = fragment.atom_types
+            self.data_.atom_points[self.id] = np.vstack([all_coords, new_points])
+            self.data_.atom_types[self.id] = np.append(all_types, new_types)
+            self.dataset_dict[self.data_.name] = self.data_
+            self.highlight_ids = []
+            self._redraw_and_render(self.data_)
+            return
+
+        # === Option B - exactly one atom is selected ===
+        if count == 1:
+            self.check_temp_key()
+
+            center_idx = self.highlight_ids[0]
+            pos_C = all_coords[center_idx]
+            center_at_num = int(all_types[center_idx])
+            
+            # create fresh bond list to find the neighbors of the central atom
+            bond_list = get_bond_list(all_coords, all_types)
+            
+            neighbor_indices = []
+            for b in bond_list:
+                _, u, v = b
+                if u == center_idx: neighbor_indices.append(v)
+                elif v == center_idx: neighbor_indices.append(u)
+
+            neighbor_vectors = []
+            for idx in neighbor_indices:
+                diff = all_coords[idx] - pos_C
+                dist = np.linalg.norm(diff)
+                if dist > 0.001:
+                    neighbor_vectors.append(diff / dist)
+                    
+            num_neighbors = len(neighbor_vectors)
+            new_direction = np.array([0.0, 0.0, 1.0]) # Fallback
+
+            # -----------------------------------------------------------------
+            # Case 1: exactly 1 neighbor -> linear (180°) or terminal atom 
+            # -----------------------------------------------------------------
+            if num_neighbors == 1:
+                v1 = np.array(neighbor_vectors[0]).flatten()
+                if center_at_num == 6:  # Carbon -> bend away at an angle for the sp3 start
+                    ortho = np.cross(v1, [0.0, 0.0, 1.0])
+                    if np.linalg.norm(ortho) < 0.001:
+                        ortho = np.cross(v1, [0.0, 1.0, 0.0])
+                    ortho /= np.linalg.norm(ortho)
+                    new_direction = (-1.0/3.0) * v1 + (math.sqrt(8.0)/3.0) * ortho
+                else:
+                    new_direction = -v1
+                new_direction /= np.linalg.norm(new_direction)
+
+            # -----------------------------------------------------------------
+            # CASE 2: exactly 2 neighbors -> transition to trigonal planar (120°)
+            # -----------------------------------------------------------------
+            elif num_neighbors == 2:
+                idx_1 = neighbor_indices[0]
+                idx_2 = neighbor_indices[1]
+                
+                num_atoms = len(all_coords)
+                
+                # --- 1. PRIORITY CHECK (which fragment is the heavy one?) ---
+                len_sub1 = len(self._get_substituent_indices(center_idx, idx_1, bond_list, num_atoms))
+                len_sub2 = len(self._get_substituent_indices(center_idx, idx_2, bond_list, num_atoms))
+                
+                # Score based on atomic number and branch size
+                score1 = int(all_types[idx_1]) * 1000 + len_sub1
+                score2 = int(all_types[idx_2]) * 1000 + len_sub2
+                
+                if score1 >= score2:
+                    idx_heavy, idx_light = idx_1, idx_2
+                else:
+                    idx_heavy, idx_light = idx_2, idx_1
+                    
+                # basis direction vector to the heavy fragment (remains FIXED)
+                v_heavy = all_coords[idx_heavy] - pos_C
+                v_heavy_norm = v_heavy / np.linalg.norm(v_heavy)
+                
+                # --- 2. DETERMINE THE MOLECULAR PLANE FROM THE CROSS PRODUCT OR FALLBACK ---
+                v_light_old = all_coords[idx_light] - pos_C
+                v_light_old_norm = v_light_old / np.linalg.norm(v_light_old)
+                
+                plane_normal = np.cross(v_heavy_norm, v_light_old_norm)
+                plane_norm_len = np.linalg.norm(plane_normal)
+                
+                # Safety check for exactly linear arrangements (180° alkyne state)
+                if plane_norm_len < 0.001:
+                    ortho = np.cross(v_heavy_norm, [0.0, 0.0, 1.0])
+                    if np.linalg.norm(ortho) < 0.001:
+                        ortho = np.cross(v_heavy_norm, [0.0, 1.0, 0.0])
+                    plane_normal_norm = ortho / np.linalg.norm(ortho)
+                else:
+                    plane_normal_norm = plane_normal / plane_norm_len
+                
+                # --- 3. calculate 120 ° rotation matrices for the light atom and the new atom to achieve the desired trigonal planar geometry ---
+                # the light atom rotates around the plane normal by +120° (+2π/3 rad)
+                rad_light = np.radians(120.0)
+                c_l, s_l = np.cos(rad_light), np.sin(rad_light)
+                ux_l = np.array([[0.0, -plane_normal_norm[2], plane_normal_norm[1]], 
+                                 [plane_normal_norm[2], 0.0, -plane_normal_norm[0]], 
+                                 [-plane_normal_norm[1], plane_normal_norm[0], 0.0]])
+                R_light = c_l * np.eye(3) + s_l * ux_l + (1 - c_l) * np.outer(plane_normal_norm, plane_normal_norm)
+                
+                # new atom rotates around the plane normal by -120° (-2π/3 rad)
+                rad_new = np.radians(-120.0)
+                c_n, s_n = np.cos(rad_new), np.sin(rad_new)
+                ux_n = np.array([[0.0, -plane_normal_norm[2], plane_normal_norm[1]], 
+                                 [plane_normal_norm[2], 0.0, -plane_normal_norm[0]], 
+                                 [-plane_normal_norm[1], plane_normal_norm[0], 0.0]])
+                R_new = c_n * np.eye(3) + s_n * ux_n + (1 - c_n) * np.outer(plane_normal_norm, plane_normal_norm)
+                
+                # Set the target direction for the new fragment
+                new_direction = np.dot(R_new, v_heavy_norm)
+                new_direction /= np.linalg.norm(new_direction)
+                
+                # --- 4. rotate the light atom's substituent branch rigidly to align with the new ideal direction ---
+                v_light_target = np.dot(R_light, v_heavy_norm)
+                v_light_target /= np.linalg.norm(v_light_target)
+                
+                v_cross = np.cross(v_light_old_norm, v_light_target)
+                v_dot = np.dot(v_light_old_norm, v_light_target)
+                v_s = np.linalg.norm(v_cross)
+                
+                sub_light_indices = self._get_substituent_indices(center_idx, idx_light, bond_list, num_atoms)
+                
+                if v_s > 0.001:
+                    vx = np.array([[0.0, -v_cross[2], v_cross[1]], 
+                                   [v_cross[2], 0.0, -v_cross[0]], 
+                                   [-v_cross[1], v_cross[0], 0.0]])
+                    R_ast = np.eye(3) + vx + np.dot(vx, vx) * ((1.0 - v_dot) / (v_s**2))
+                    
+                    for idx in sub_light_indices:
+                        all_coords[idx] = np.dot(R_ast, all_coords[idx] - pos_C) + pos_C
+                else:
+                    dist_light = np.linalg.norm(all_coords[idx_light] - pos_C)
+                    all_coords[idx_light] = pos_C + v_light_target * dist_light
+
+            # -----------------------------------------------------------------
+            # Case 3: exactly 3 existing neighbors -> universal sp3-tetrahedral orientation (109.5°)
+            # -----------------------------------------------------------------
+            elif num_neighbors == 3:
+                idx_1 = neighbor_indices[0]
+                idx_2 = neighbor_indices[1]
+                idx_3 = neighbor_indices[2]
+                
+                num_atoms = len(all_coords)
+                
+                # --- 1. SELECTION BY TOPOLOGICAL PRIORITY ---
+                len_sub1 = len(self._get_substituent_indices(center_idx, idx_1, bond_list, num_atoms))
+                len_sub2 = len(self._get_substituent_indices(center_idx, idx_2, bond_list, num_atoms))
+                len_sub3 = len(self._get_substituent_indices(center_idx, idx_3, bond_list, num_atoms))
+                
+                scores = [
+                    (int(all_types[idx_1]) * 1000 + len_sub1, idx_1),
+                    (int(all_types[idx_2]) * 1000 + len_sub2, idx_2),
+                    (int(all_types[idx_3]) * 1000 + len_sub3, idx_3)
+                ]
+                scores.sort(key=lambda x: x[0], reverse=True)
+                
+                # access the indices of the two heaviest substituents and the lightest one
+                idx_heavy1 = scores[0][1]
+                idx_heavy2 = scores[1][1]
+                idx_light  = scores[2][1]
+
+                # --- 2. determine the plane defined by the two heaviest substituents (reference)
+                v_h1 = all_coords[idx_heavy1] - pos_C
+                v_h2 = all_coords[idx_heavy2] - pos_C
+                v_h1_n = v_h1 / np.linalg.norm(v_h1)
+                v_h2_n = v_h2 / np.linalg.norm(v_h2)
+                
+                plane_normal = np.cross(v_h1_n, v_h2_n)
+                if np.linalg.norm(plane_normal) > 0.001:
+                    plane_normal_norm = plane_normal / np.linalg.norm(plane_normal)
+                else:
+                    plane_normal_norm = np.array([0.0, 0.0, 1.0])
+                    
+                mid_heavy_vec = -(v_h1_n + v_h2_n)
+                mid_heavy_vec /= np.linalg.norm(mid_heavy_vec)
+
+                # --- 3. calculate the exact out-of-plane angle (dieder) for the new substituent
+                out_of_plane_angle = np.radians(54.74)
+                cos_out = np.cos(out_of_plane_angle)
+                sin_out = np.sin(out_of_plane_angle)
+                
+                new_direction = cos_out * mid_heavy_vec + sin_out * plane_normal_norm
+                new_direction /= np.linalg.norm(new_direction)
+                
+                v_light_target = cos_out * mid_heavy_vec - sin_out * plane_normal_norm
+                v_light_target /= np.linalg.norm(v_light_target)
+
+                # --- 4. stiffly rotate the light substituent's branch to align with the new target direction
+                sub_light_indices = self._get_substituent_indices(center_idx, idx_light, bond_list, num_atoms)
+                dist_light = np.linalg.norm(all_coords[idx_light] - pos_C)
+                
+                v_light_old = all_coords[idx_light] - pos_C
+                v_light_old_n = v_light_old / np.linalg.norm(v_light_old)
+                
+                v_cross = np.cross(v_light_old_n, v_light_target)
+                v_dot = np.dot(v_light_old_n, v_light_target)
+                v_s = np.linalg.norm(v_cross)
+                
+                if v_s > 0.001:
+                    # FIX 2: EXACT ELEMENT INDEXING, [1], [2] FOR THE MATRIX!
+                    vx = np.array([[0.0, -v_cross[2], v_cross[1]], 
+                                   [v_cross[2], 0.0, -v_cross[0]], 
+                                   [-v_cross[1], v_cross[0], 0.0]])
+                    R_light_ast = np.eye(3) + vx + np.dot(vx, vx) * ((1 - v_dot) / (v_s**2))
+                    
+                    for idx in sub_light_indices:
+                        all_coords[idx] = np.dot(R_light_ast, all_coords[idx] - pos_C) + pos_C
+                else:
+                    all_coords[idx_light] = pos_C + v_light_target * dist_light
+
+            # -----------------------------------------------------------------
+            # Case 4: exactly 4 existing neighbors -> perfect trigonal-bipyramidal geometry (sp3d)
+            # -----------------------------------------------------------------
+            elif num_neighbors == 4:
+                idxs = [neighbor_indices[i] for i in range(4)]
+                num_atoms = len(all_coords)
+                
+                # 1. Calculate priorities
+                scores = []
+                for idx in idxs:
+                    sub_len = len(self._get_substituent_indices(center_idx, idx, bond_list, num_atoms))
+                    scores.append((int(all_types[idx]) * 1000 + sub_len, idx))
+                scores.sort(key=lambda x: x, reverse=True)
+                
+                # The two heaviest form the axial axis, the two lighter ones form the equatorial plane
+                idx_ax1 = scores[0][1]
+                idx_ax2 = scores[1][1]
+                idx_eq1 = scores[2][1]
+                idx_eq2 = scores[3][1]
+                
+                # --- 2. define the axial linear axis ---
+                v_ax1 = all_coords[idx_ax1] - pos_C
+                v_ax1_n = v_ax1 / np.linalg.norm(v_ax1)
+                
+                # Force the second axial fragment exactly 180° opposite
+                v_ax2_target = -1.0 * v_ax1_n
+                sub_ax2_indices = self._get_substituent_indices(center_idx, idx_ax2, bond_list, num_atoms)
+                
+                v_ax2_old = all_coords[idx_ax2] - pos_C
+                v_ax2_old_n = v_ax2_old / np.linalg.norm(v_ax2_old)
+                
+                v_cross_ax = np.cross(v_ax2_old_n, v_ax2_target)
+                v_dot_ax = np.dot(v_ax2_old_n, v_ax2_target)
+                v_s_ax = np.linalg.norm(v_cross_ax)
+                
+                if v_s_ax > 0.001:
+                    # ELEMENT INDEXING FIXED FOR AXIAL ROTATION
+                    vx = np.array([[0.0, -v_cross_ax[2], v_cross_ax[1]], 
+                                   [v_cross_ax[2], 0.0, -v_cross_ax[0]], 
+                                   [-v_cross_ax[1], v_cross_ax[0], 0.0]])
+                    R_ax = np.eye(3) + vx + np.dot(vx, vx) * ((1 - v_dot_ax) / (v_s_ax**2))
+                    for idx in sub_ax2_indices:
+                        all_coords[idx] = np.dot(R_ax, all_coords[idx] - pos_C) + pos_C
+
+                # --- 3. BUILD THE EQUATORIAL PLANE ---
+                v_eq1_old = all_coords[idx_eq1] - pos_C
+                # project v_eq1_old flat into the plane perpendicular to the axial axis
+                v_eq1_proj = v_eq1_old - np.dot(v_eq1_old, v_ax1_n) * v_ax1_n
+                
+                if np.linalg.norm(v_eq1_proj) > 0.001:
+                    v_eq1_target = v_eq1_proj / np.linalg.norm(v_eq1_proj)
+                else:
+                    ortho = np.cross(v_ax1_n, [0.0, 0.0, 1.0])
+                    if np.linalg.norm(ortho) < 0.001:
+                        ortho = np.cross(v_ax1_n, [0.0, 1.0, 0.0])
+                    v_eq1_target = ortho / np.linalg.norm(ortho)
+                    
+                # Helper function for Rodrigues rotation aroung axis
+                def rotate_around_axis(vector, axis, angle_deg):
+                    rad = np.radians(angle_deg)
+                    c, s = np.cos(rad), np.sin(rad)
+                    ux = np.array([[0.0, -axis[2], axis[1]], 
+                                   [axis[2], 0.0, -axis[0]], 
+                                   [-axis[1], axis[0], 0.0]])
+                    return c * vector + s * np.cross(axis, vector) + (1 - c) * np.dot(axis, vector) * axis
+
+                # Calculate the three equatorial directions at the perfect 120° angle
+                v_eq2_target = rotate_around_axis(v_eq1_target, v_ax1_n, 120)
+                new_direction = rotate_around_axis(v_eq1_target, v_ax1_n, -120)
+
+                # --- 4. ROTATE THE EQUATORIAL BRANCHES CLEANLY ---
+                # align eq 1
+                sub_eq1_indices = self._get_substituent_indices(center_idx, idx_eq1, bond_list, num_atoms)
+                v_eq1_old_n = v_eq1_old / np.linalg.norm(v_eq1_old)
+                v_cross1 = np.cross(v_eq1_old_n, v_eq1_target)
+                v_dot1 = np.dot(v_eq1_old_n, v_eq1_target)
+                s1 = np.linalg.norm(v_cross1)
+                if s1 > 0.001:
+                    vx1 = np.array([[0.0, -v_cross1[2], v_cross1[1]], [v_cross1[2], 0.0, -v_cross1[0]], [-v_cross1[1], v_cross1[0], 0.0]])
+                    R1 = np.eye(3) + vx1 + np.dot(vx1, vx1) * ((1 - v_dot1) / (s1**2))
+                    for idx in sub_eq1_indices:
+                        all_coords[idx] = np.dot(R1, all_coords[idx] - pos_C) + pos_C
+
+                # align eq 2
+                sub_eq2_indices = self._get_substituent_indices(center_idx, idx_eq2, bond_list, num_atoms)
+                v_eq2_old = all_coords[idx_eq2] - pos_C
+                v_eq2_old_n = v_eq2_old / np.linalg.norm(v_eq2_old)
+                v_cross2 = np.cross(v_eq2_old_n, v_eq2_target)
+                v_dot2 = np.dot(v_eq2_old_n, v_eq2_target)
+                s2 = np.linalg.norm(v_cross2)
+                if s2 > 0.001:
+                    vx2 = np.array([[0.0, -v_cross2[2], v_cross2[1]], [v_cross2[2], 0.0, -v_cross2[0]], [-v_cross2[1], v_cross2[0], 0.0]])
+                    R2 = np.eye(3) + vx2 + np.dot(vx2, vx2) * ((1 - v_dot2) / (s2**2))
+                    for idx in sub_eq2_indices:
+                        all_coords[idx] = np.dot(R2, all_coords[idx] - pos_C) + pos_C
+
+
+            # -----------------------------------------------------------------
+            # Case 5: exactly 5 existing neighbors -> transition to sp3d2 (octahedral, 6-coordinate)
+            # -----------------------------------------------------------------
+            elif num_neighbors == 5:
+                idxs = [neighbor_indices[i] for i in range(5)]
+                num_atoms = len(all_coords)
+                
+                scores = []
+                for idx in idxs:
+                    sub_len = len(self._get_substituent_indices(center_idx, idx, bond_list, num_atoms))
+                    scores.append((int(all_types[idx]) * 1000 + sub_len, idx))
+                scores.sort(key=lambda x: x, reverse=True)
+                
+                # The heaviest group remains rigid as the anchor
+                idx_anchor = scores[0][1]
+                v_anc = all_coords[idx_anchor] - pos_C
+                v_anc_n = v_anc / np.linalg.norm(v_anc)
+                
+                # The new group fragment is placed exactly opposite to the anchor
+                new_direction = -1.0 * v_anc_n
+                
+                # Arrange the remaining 4 substituents crosswise at a 90° separation in the equatorial plane
+                ortho1 = np.cross(v_anc_n, [0.0, 0.0, 1.0])
+                if np.linalg.norm(ortho1) < 0.001:
+                    ortho1 = np.cross(v_anc_n, [0.0, 1.0, 0.0])
+                ortho1 /= np.linalg.norm(ortho1)
+                ortho2 = np.cross(v_anc_n, ortho1)
+                ortho2 /= np.linalg.norm(ortho2)
+                
+                targets = [ortho1, ortho2, -ortho1, -ortho2]
+                
+                for i in range(1, 5):
+                    idx_move = scores[i][1]
+                    v_target = targets[i-1]
+                    sub_indices = self._get_substituent_indices(center_idx, idx_move, bond_list, num_atoms)
+                    
+                    v_old = all_coords[idx_move] - pos_C
+                    v_old_n = v_old / np.linalg.norm(v_old)
+                    
+                    v_cross = np.cross(v_old_n, v_target)
+                    v_dot = np.dot(v_old_n, v_target)
+                    v_s = np.linalg.norm(v_cross)
+                    
+                    if v_s > 0.001:
+                        # ELEMENT INDEXING FOR OCTAHEDRAL PROPELLERS IS ABSOLUTELY CLEAN
+                        vx = np.array([[0.0, -v_cross[2], v_cross[1]], 
+                                       [v_cross[2], 0.0, -v_cross[0]], 
+                                       [-v_cross[1], v_cross[0], 0.0]])
+                        R = np.eye(3) + vx + np.dot(vx, vx) * ((1 - v_dot) / (v_s**2))
+                        for idx in sub_indices:
+                            all_coords[idx] = np.dot(R, all_coords[idx] - pos_C) + pos_C
+
+            # -----------------------------------------------------------------
+            # CASE 6 OR MORE: fallback (simple radial push away)
+            # -----------------------------------------------------------------
+            else:
+                sum_vec = np.zeros(3)
+                for idx in neighbor_indices:
+                    diff = all_coords[idx] - pos_C
+                    if np.linalg.norm(diff) > 0.001:
+                        sum_vec += diff / np.linalg.norm(diff)
+                
+                if np.linalg.norm(sum_vec) > 0.001:
+                    new_direction = -sum_vec / np.linalg.norm(sum_vec)
+                else:
+                    new_direction = np.array([0.0, 0.0, 1.0])
+
+            # -----------------------------------------------------------------
+            # from here docking and export
+            # -----------------------------------------------------------------
+            anchor_at_num = fragment.atom_types[fragment.anchor_idx].item()
+            ideal_bond_len = (cov_radii.get(all_types[center_idx].item(), default_radius) + 
+                            cov_radii.get(anchor_at_num, default_radius))
+                            
+            pos_dock = pos_C + new_direction * ideal_bond_len
+            
+            vec_frag = fragment.atom_points[fragment.replace_vector_idx] - fragment.atom_points[fragment.anchor_idx]
+            vec_frag_norm = (vec_frag / np.linalg.norm(vec_frag)).flatten()
+            
+            v = np.cross(vec_frag_norm, -1 * new_direction)
+            c = np.dot(vec_frag_norm, -1 * new_direction)
+            s = np.linalg.norm(v)
+            
+            if s > 0.001:
+                vx = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+                R = np.eye(3) + vx + np.dot(vx, vx) * ((1 - c) / (s**2))
+            else:
+                R = np.eye(3) if c > 0 else - np.eye(3)
+
+            shifted_frag = fragment.atom_points - fragment.atom_points[fragment.anchor_idx]
+            transformed_frag_points = np.dot(shifted_frag, R.T) + pos_dock
+            
+            transformed_frag_points = np.delete(transformed_frag_points, fragment.replace_vector_idx, axis=0)
+            frag_types_clean = np.delete(fragment.atom_types, fragment.replace_vector_idx, axis=0)
+
+            self.data_.atom_points[self.id] = np.vstack([all_coords, transformed_frag_points])
+            self.data_.atom_types[self.id] = np.append(all_types, frag_types_clean)
+            
+            self.dataset_dict[self.data_.name] = self.data_
+            self.highlight_ids = []
+            self._redraw_and_render(self.data_)
+
+    def repl_frag_clicked(self):
+        # For coordinated attachment, exactly ONE central atom must be selected
+        if len(self.highlight_ids) != 1:
+            print("Please chose one atom to replace by fragment")
+            return
+
+        # 1. get fragment template from the UI
+        frag_name = self.frag_box.currentText()
+        fragment = self.fragment_dict.get(frag_name)
+        if fragment is None:
+            return
+
+        self.check_temp_key()
+        center_idx = self.highlight_ids
+
+        all_coords = self.data_.atom_points[self.id]
+        all_types = self.data_.atom_types[self.id]
+        
+        pos_H = all_coords[center_idx] # The H atom to be deleted
+        
+        # find the nearest neighbor to the selected H atom (the central atom to which the fragment will be attached)
+        diffs = all_coords - pos_H
+        dists_sq = np.sum(diffs**2, axis=1)
+        dists_sq[center_idx] = np.inf
+        neighbor_idx = np.argmin(dists_sq)
+        pos_Zentral = all_coords[neighbor_idx] # e.g. the green chlorine atom
+        
+        # 1. calculate the normalized target vector (from the central atom to the H atom to be replaced)
+        vec_ziel = pos_H - pos_Zentral 
+        vec_ziel_norm = vec_ziel / np.linalg.norm(vec_ziel)
+        vec_ziel_norm = vec_ziel_norm.flatten() # FIX: In flachen 1D-Vektor umwandeln
+
+        # 2. calculate the normalized fragment vector (from the fragment's anchor atom to the atom that will replace the H atom)
+        vec_frag = fragment.atom_points[fragment.replace_vector_idx] - fragment.atom_points[fragment.anchor_idx]
+        vec_frag_norm = vec_frag / np.linalg.norm(vec_frag)
+        vec_frag_norm = vec_frag_norm.flatten() # FIX: In flachen 1D-Vektor umwandeln
+
+        # 3. calculate the rotation matrix to align the fragment's vector with the target vector
+        # Cross product for the rotation axis, dot product for the angle
+        v = np.cross(vec_frag_norm, -1*vec_ziel_norm)
+        c = np.dot(vec_frag_norm, -1*vec_ziel_norm)
+        s = np.linalg.norm(v)
+        
+        if s > 0.001:
+            # cross product matrix (skew-symmetric) for Rodrigues' rotation formula
+            vx = np.array([[0, -v[2], v[1]], 
+                           [v[2], 0, -v[0]], 
+                           [-v[1], v[0], 0]])
+            # Rodrigues-Formel
+            R = np.eye(3) + vx + np.dot(vx, vx) * ((1 - c) / (s**2))
+        else:
+            # in case of parallel or anti-parallel vectors, we can use the identity matrix or a 180° rotation
+            R = np.eye(3) if c > 0 else -np.eye(3)
+
+        # 4. calculate the ideal bond length based on covalent radii
+        center_cov_radius = cov_radii.get(all_types[neighbor_idx].item(), default_radius)
+        anchor_cov_radius = cov_radii.get(fragment.atom_types[fragment.anchor_idx].item(), default_radius)
+        ideal_bond_len = center_cov_radius + anchor_cov_radius
+        
+        # New absolute position for the C anchor
+        pos_anchor_neu = pos_Zentral + vec_ziel_norm * ideal_bond_len
+
+        # 5. rotate the fragment's coordinates and translate them to the new anchor position
+        # We exclude the replacement H atom (index 1) directly!
+        valid_indices = [i for i in range(len(fragment.atom_points)) if i != fragment.replace_vector_idx]
+        
+        frag_points_local = fragment.atom_points[valid_indices]
+        frag_types_local = fragment.atom_types[valid_indices]
+        
+        # stiffly rotate the fragment to align with the target vector and translate to the new anchor position
+        transformed_frag_points = np.dot(frag_points_local, R.T) + pos_anchor_neu.reshape(1, 3)
+
+        # Angle in radians (60 degrees)
+        alpha = np.radians(60)
+        cos_a = np.cos(alpha)
+        sin_a = np.sin(alpha)
+        u = vec_ziel_norm  # The rotation axis is our normalized bond axis
+        
+        # Skew-symmetric matrix for the cross product of the axis
+        ux = np.array([[0, -u[2], u[1]],
+                        [u[2], 0, -u[0]],
+                        [-u[1], u[0], 0]])
+        
+        # Outer product of the axis
+        u_tensor = np.outer(u, u)
+        
+        # Rodrigues rotation matrix for the 60° rotation around the bond axis
+        R_staggered = cos_a * np.eye(3) + sin_a * ux + (1 - cos_a) * u_tensor
+        
+        # Shift points to the local origin of the new anchor, rotate them, and shift them back
+        shifted_points = transformed_frag_points - pos_anchor_neu.reshape(1, 3)
+        rotated_shifted = np.dot(shifted_points, R_staggered.T)
+        transformed_frag_points = rotated_shifted + pos_anchor_neu.reshape(1, 3)
+        # ==================================================================
+
+        # 6. DELETE THE OLD H ATOM & EXPAND THE ARRAYS
+        all_coords = np.delete(all_coords, center_idx, axis=0)
+        all_types = np.delete(all_types, center_idx, axis=0)
+        
+        self.data_.atom_points[self.id] = np.vstack([all_coords, transformed_frag_points])
+        self.data_.atom_types[self.id] = np.append(all_types, frag_types_local)
+
+        # Update Dictionary
+        self.dataset_dict[self.data_.name] = self.data_
+        self.highlight_ids = []
+        self._redraw_and_render(self.data_)
+
+    def show_atm_no_toggled(self):
+        self._redraw_and_render(self.data_)
+
+    def _redraw_and_render(self, data, reset=True, clear=True):
+        if not hasattr(self, 'data_') or self.data_ is None or self.data_ == [] or len(self.data_.atom_types[self.id])<1:
+            return  # Absolute failsafe: there is no molecule loaded!
+        plotter = self.plotter
+        # save camera position 
+        if not reset: saved_cpos = self.plotter.camera_position
+
+        #if clear and self.tabWidget.currentIndex() !=1: plotter.clear_actors()
+        if clear: plotter.clear_actors()
+        if not hasattr(self,'rosa_highlight_ids'): self.rosa_highlight_ids=[]
+        if not hasattr(self,'highlight_ids'): self.highlight_ids=[] 
+        
+        visual_objects = draw_mol(
+            data.atom_points[self.id], 
+            data.atom_types[self.id], 
+            highlight_ids_4=self.cyan_highlight_ids,
+            highlight_ids_3=self.green_highlight_ids,
+            highlight_ids_2=self.rosa_highlight_ids,
+            highlight_ids=self.highlight_ids,
+            show_bq = self.show_bq,
+            show_atoms=self.show_atoms
+        )
+        
+        for mesh, args in visual_objects:
+            plotter.add_mesh(mesh, smooth_shading=True,reset_camera=reset, **args)
+
+        if self.bounding_box.isChecked():
+            self.draw_bounding_box(self.plotter, self.data_.atom_points[self.id])
+
+        if self.show_atm_no.isChecked():
+            atom_points = self.data_.atom_points[self.id]
+            draw_atom_labels(self.plotter, atom_points, show_labels=True)
+
+        if self.orb_mesh is not None:
+            mesh_args = self.mesh_args
+            for i in range(len(self.orb_mesh)):
+                mesh = self.orb_mesh[i]
+                if mesh.n_points == 0:
+                    continue 
+                # first mesh is positive orbital lobe
+                current_color = self.color_pos if i == 0 else self.color_neg
+                self.plotter.add_mesh(mesh, color=current_color, **mesh_args)
+
+        if self.ESP_mesh is not None:
+            # 1. Check and clear existing scalar bars to prevent duplicate or frozen actors
+            if hasattr(self, 'plotter') and hasattr(self.plotter, 'scalar_bars') and len(self.plotter.scalar_bars) > 0:
+                self.plotter.remove_scalar_bar()
+            # 2. Extract and modify the mesh arguments
+            mesh_args = self.mesh_args.copy()  # Create a copy to prevent overriding original settings
+            # FORCE PyVista to suppress its automatic scalar bar generation!
+            mesh_args['show_scalar_bar'] = False 
+            # 3. Re-add the 3D surface mesh safely
+            self.ESP_mesh = self.plotter.add_mesh(**mesh_args)
+            # 4. Freshly mount the scalar bar ONLY if the checkbox is actively checked
+            if self.check_scalar_bar.isChecked():
+                self.plotter.add_scalar_bar(mapper=self.ESP_mesh.mapper, **self.sargs)
+
+        # redraw control points (if any) and the preview plane (if any)
+        if hasattr(self, 'global_control_pts') and self.global_control_pts is not None:
+            # We retrieve the currently selected index (fallback to -1 if nothing is selected)
+            active_idx = getattr(self, 'active_control_point_idx', None)
+
+            for idx in range(3):
+                sphere = pv.Sphere(radius=0.18, center=self.global_control_pts[idx])
+                
+                # CORRECTION: Control purely via index! 
+                # If the current loop index matches the selected index,
+                # sphere is drawn in bright yellow, otherwise in distinct pink/magenta.
+                if active_idx is not None and idx == active_idx:
+                    color = "#FFBB00"  # Bright yellow for focus
+                else:
+                    color = "#FF0073"  # Distinct pink/magenta for passive points
+                
+                # IMPORTANT: leave pickable=True so the mesh picker hits them again on the next click!
+                self.plotter.add_mesh(sphere, color=color, name=f"control_point_{idx}", pickable=True, reset_camera=reset)
+                
+        # Drawing the preview plane remains completely unchanged
+        if hasattr(self, 'preview_plane_mesh') and self.preview_plane_mesh is not None:
+            self.plotter.add_mesh(self.preview_plane_mesh, color="#FF0073", opacity=0.4, name="preview_plane_mesh", reset_camera=reset)
+
+        if getattr(self, 'fine_plane', None) is not None and getattr(self, 'scalar_title', None) is not None:
+            self.plotter.add_mesh(
+                self.fine_plane, 
+                scalars=self.scalar_title, 
+                cmap=self.c_map, 
+                clim=[self.min, self.max],
+                opacity=self.opacity,
+                smooth_shading=True,
+                show_scalar_bar=True,
+                name="nics_surface_mesh", # Prevents duplication in VRAM
+                reset_camera=reset
+            )
+
+        if 'saved_cpos' in locals() and saved_cpos is not None:
+            try: 
+                # Here we override any drift calculated by VTK
+                self.plotter.camera_position = saved_cpos     
+            except:
+                pass    
+            # Prevents VTK from jittering the clipping plane on the subsequent render
+            self.plotter.camera.reset_clipping_range()
+
+        plotter.render()
+
+        formula, mult = self.gen_formula(data.atom_types[self.id])
+        self.mult.setValue(mult)
+        self.formula_label.setText(formula)
+
+    def gen_formula(self, types):
+        # 3. Determine frequencies using the NumPy approach (method 3)
+        atom_num, quant = np.unique(types, return_counts=True)
+        # 4. Translate into chemical symbols
+        chem_comp = {}
+        for a_n, q in zip(atom_num, quant):
+            symbol = Z_TO_SYMBOL.get(a_n, f"Unbekannt({a_n})")
+            chem_comp[symbol] = q
+        # 5. Sort according to the Hill system (C first, then H, then the rest alphabetically)
+        sortierte_symbole = sorted(
+            chem_comp.keys(),
+            key=lambda x: (0 if x == "C" else 1 if x == "H" else 2, x)
+        )
+        # 6. Build the molecular formula as text
+        formula = ""
+        for sym in sortierte_symbole:
+            numbers = chem_comp[sym]
+            # In chemistry, the "1" is not written for single atoms (e.g. H2O, not H2O1)
+            if numbers > 1:
+                formula += f"{sym}{numbers}"
+            else:
+                formula += sym
+        # calculate Mult
+        n_el = 0
+        for a_n, q in zip(atom_num, quant):
+            if int(a_n) >0: n_el += int(a_n) * int(q) 
+        if formula == "O2":
+            mult = 3
+        else:
+            if n_el % 2 == 0:
+                mult = 1
+            else:
+                mult = 2
+
+        return formula, mult
+
+#### Move and Rotate
+    def _get_current_angle(self, points):
+        # calculates bond angle for 3 pink atoms
+        idx_R0, idx_R1, idx_R2 = self.rosa_highlight_ids[:3]
+        v1 = points[idx_R0] - points[idx_R1]
+        v2 = points[idx_R2] - points[idx_R1]
+        norm_v1, norm_v2 = np.linalg.norm(v1), np.linalg.norm(v2)
+        if norm_v1 < 0.001 or norm_v2 < 0.001:
+            return 0.0
+        dot_val = np.clip(np.dot(v1 / norm_v1, v2 / norm_v2), -1.0, 1.0)
+        return np.degrees(np.arccos(dot_val))
+
+    def _get_current_dihedral_4(self, points):
+        # calculates dihedral angle with 4 pink atoms
+        idx_R0, idx_R1, idx_R2, idx_R3 = self.rosa_highlight_ids[:4]
+        b1 = points[idx_R1] - points[idx_R0]
+        b2 = points[idx_R2] - points[idx_R1]
+        b3 = points[idx_R3] - points[idx_R2]
+        
+        n1 = np.cross(b1, b2)
+        n2 = np.cross(b2, b3)
+        n1_len, n2_len = np.linalg.norm(n1), np.linalg.norm(n2)
+        if n1_len > 0.001 and n2_len > 0.001:
+            n1 /= n1_len
+            n2 /= n2_len
+            m1 = np.cross(n1, b2 / np.linalg.norm(b2))
+            return np.degrees(np.arctan2(np.dot(m1, n2), np.dot(n1, n2)))
+        return 0.0
+
+    def _get_current_dihedral_2(self, points):
+        # calculates dihedral angle between two pink atoms (including nearest neighbor search )
+        idx_A = self.rosa_highlight_ids[0]
+        idx_B = self.rosa_highlight_ids[1]
+        pos_A = points[idx_A]
+        
+        idx_ref_A = None
+        min_d = np.inf
+        for i, coord in enumerate(points):
+            if i in (idx_A, idx_B) or i in self.highlight_ids: 
+                continue
+            d = np.linalg.norm(coord - pos_A)
+            if d < min_d and d < 2.2:
+                min_d = d
+                idx_ref_A = i
+                
+        idx_ref_B = self.highlight_ids[0] if len(self.highlight_ids) > 0 else None
+        
+        if idx_ref_A is not None and idx_ref_B is not None:
+            p1, p2, p3, p4 = points[idx_ref_A], pos_A, points[idx_B], points[idx_ref_B]
+            b1, b2, b3 = p2 - p1, p3 - p2, p4 - p3
+            n1 = np.cross(b1, b2)
+            n2 = np.cross(b2, b3)
+            if np.linalg.norm(n1) > 0.001 and np.linalg.norm(n2) > 0.001:
+                n1 /= np.linalg.norm(n1)
+                n2 /= np.linalg.norm(n2)
+                m1 = np.cross(n1, b2 / np.linalg.norm(b2))
+                return np.degrees(np.arctan2(np.dot(m1, n2), np.dot(n1, n2))), True
+        return 0.0, False
+
+    def keyPressEvent(self, event):
+        # If no atoms are selected, a transformation makes no sense
+        if not self.highlight_ids and getattr(self, 'active_control_point_idx', None) is None:
+            super().keyPressEvent(event)
+            return
+        if self.highlight_ids and getattr(self, 'active_control_point_idx', None) is None:
+            #self.check_temp_key()
+            pass
+        
+        key = event.key()
+        key_text = event.text().lower() # Get the raw letter in lowercase
+
+        if key == QtCore.Qt.Key_T or key_text == 't':
+            # Safety check: we definitely need yellow atoms (the movable fragment)
+            # and at least 2 pink atoms (the axis)
+            if not self.highlight_ids or len(self.rosa_highlight_ids) < 1:
+                self.lineEdit.setText("Error: Please select a fragment (yellow) and at least 1 axis atom (pink)!")
+                return
+
+            self.transform_mode = 'T'
+            self.axis_lock = None
+            self.initial_points = np.copy(self.data_.atom_points[self.id])
+            self.mouse_start_pos = None
+
+            self.lineEdit_2.setVisible(True)
+            self.geo_label.setVisible(True)
+            # Fokus auf das Textfeld lenken
+            self.lineEdit_2.setFocus()
+            # Optional: Den aktuellen Text direkt markieren, damit man ihn sofort überschreiben kann
+            self.lineEdit_2.selectAll() 
+
+            num_rosa = len(self.rosa_highlight_ids)
+            current_pts = self.data_.atom_points[self.id]
+
+            if num_rosa == 1:
+                self.lineEdit.setText("Translation Mode: 1 pink atom -> move along bond or Enter value directly below")
+                frag_center = current_pts[self.highlight_ids].mean(axis=0)
+                anker_point = current_pts[self.rosa_highlight_ids]
+                dist = np.linalg.norm(frag_center - anker_point)
+                self.geo_label.setText("distance [Å]")  # Fix: .setText() genutzt
+                self.lineEdit_2.setText(f"{dist:.4f}")
+
+            elif num_rosa == 2:
+                self.lineEdit.setText("Torsion Mode: 2 pink atoms -> rotation about bond axis active.")
+                val, success = self._get_current_dihedral_2(current_pts)
+                self.geo_label.setText("dihedral [°]")
+                self.lineEdit_2.setText(f"{val:.2f}" if success else "0.00")
+
+            elif num_rosa == 3:
+                self.lineEdit.setText("Angle Mode: 3 pink atoms -> bond angle adjustment active.")
+                val = self._get_current_angle(current_pts)
+                self.geo_label.setText("angle [°]")
+                self.lineEdit_2.setText(f"{val:.2f}")
+
+            elif num_rosa >= 4:
+                self.lineEdit.setText(f"Dihedral Mode: {num_rosa} pink atoms -> dihedral plane rotation active.")
+                val = self._get_current_dihedral_4(current_pts)
+                self.geo_label.setText("dihedral [°]")
+                self.lineEdit_2.setText(f"{val:.2f}")
+
+        # 1. Activate the mode (now completely safe against ghost triggers)
+        if key == QtCore.Qt.Key_M or key_text == 'm':
+            self.transform_mode = 'M'
+            self.axis_lock = None
+            self.initial_points = np.copy(self.data_.atom_points[self.id])
+            self.mouse_start_pos = None
+            self.lineEdit.setText("Grab Mode active (Mouse). Drag to move. Enter to apply.")
+
+        if key == QtCore.Qt.Key_C or key_text == 'c':
+            # Safety check: did the user actually select a sphere?
+            if getattr(self, 'active_control_point_idx', None) is not None:
+                self.transform_mode = 'C'
+                self.axis_lock = None
+                self.initial_points = np.copy(self.global_control_pts)
+                self.mouse_start_pos = None
+                self.lineEdit.setText("Control Point 'C' Mode active")
+                self._redraw_and_render(self.data_, reset=False, clear=True)
+                #return # <--- DIESES RETURN RETTET DIE AUSWAHL! Es blockiert jegliches Durchrutschen nach unten.
+
+        
+        # 2. Toggle axis lock (only if a mode is active)
+        elif self.transform_mode in ['M','T', 'C']:
+            if key == QtCore.Qt.Key_X:
+                self.axis_lock = 'X'
+                self.lineEdit.setText(f"{self.transform_mode} Mode: Locked to X-Axis")
+            elif key == QtCore.Qt.Key_Y:
+                self.axis_lock = 'Y'
+                self.lineEdit.setText(f"{self.transform_mode} Mode: Locked to Y-Axis")
+            elif key == QtCore.Qt.Key_Z:
+                self.axis_lock = 'Z'
+                self.lineEdit.setText(f"{self.transform_mode} Mode: Locked to Z-Axis")
+                
+            # Confirm with Enter / Space (apply the transformation)
+            elif key in [QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter, QtCore.Qt.Key_Space]:
+                
+                # === SPECIAL CASE: PLANE MODE ON ENTER ===
+                if self.transform_mode == 'C':
+                    self.transform_mode = None
+                    self.axis_lock = None
+                    self.mouse_start_pos = None
+                    self.initial_points = None
+                    
+                    # Release the selection sphere visually again (from yellow back to pink)
+                    self.active_control_point_idx = None 
+                    
+                    # Refresh the grid and points in the plotter (WITHOUT camera reset!)
+                    self._redraw_and_render(self.data_, reset=False)
+                    self.lineEdit.setText("Plane orientation frozen. Ready for Bq generation.")
+                
+                else:
+                    # YOUR EXISTING MOLECULE CODE ON ENTER
+                    self.transform_mode = None
+                    self.axis_lock = None
+                    self.mouse_start_pos = None
+                    self.initial_points = None
+                    self.highlight_ids = [] 
+                    self.rosa_highlight_ids = []
+
+                    self.plotter.clear_actors()
+                    self.dataset_dict[self.data_.name] = self.data_
+                    self._redraw_and_render(self.data_, reset=False)
+                    self.plotter.reset_camera()
+                    self.plotter.render()
+                    self.lineEdit.setText("Transformation applied successfully. Select next atom.")
+
+                    self.lineEdit_2.setVisible(False)
+                    self.geo_label.setVisible(False)
+                    
+            # Cancel with Escape (reset to the starting coordinates)
+            elif key == QtCore.Qt.Key_Escape:
+                
+                # === SPECIAL CASE: PLANE MODE ON ESCAPE ===
+                if self.transform_mode == 'C':
+                    # If we copied the points completely into initial_points when activating,
+                    # we restore the state before the last mouse drag here
+                    if self.initial_points is not None:
+                        self.global_control_pts = np.copy(self.initial_points)
+                    
+                    self.transform_mode = None
+                    self.axis_lock = None
+                    self.mouse_start_pos = None
+                    self.initial_points = None
+                    self.active_control_point_idx = None # Clear the selection
+                    
+                    self.lineEdit.setText("Plane editing canceled.")
+                    # Redraw the structure without recentering the camera
+                    self._redraw_and_render(self.data_, reset=False)
+                
+                else:
+                    # YOUR EXISTING MOLECULE CODE ON ESCAPE
+                    if self.initial_points is not None:
+                        self.data_.atom_points[self.id] = np.copy(self.initial_points)
+                    
+                    self.transform_mode = None
+                    self.axis_lock = None
+                    self.mouse_start_pos = None
+                    self.initial_points = None
+                    self.highlight_ids = []
+                    self.rosa_highlight_ids = []
+
+                    self.plotter.clear_actors()
+                    self._redraw_and_render(self.data_, reset=True)
+                    self.plotter.reset_camera()
+                    self.plotter.render()
+                    self.lineEdit.setText("Transformation canceled.")
+
+                    self.lineEdit_2.setVisible(False)
+                    self.geo_label.setVisible(False)
+
+        else:
+            # Pass all other keys through to Qt
+            super().keyPressEvent(event)
+
+    def _on_mouse_move(self, interactor, event):
+
+        if self.transform_mode is None:
+            return
+            
+        # If we are not in plane mode, atoms must be selected
+        if self.transform_mode != 'C' and not self.highlight_ids:
+            return
+
+        x_mouse, y_mouse = interactor.GetEventPosition()
+        
+        # freeze camera
+        interactor.SetLastEventPosition(x_mouse, y_mouse)
+        
+        # Due to our reset above, mouse_start_pos is guaranteed to be None on the first click!
+        if self.mouse_start_pos is None:
+            self.mouse_start_pos = (x_mouse, y_mouse)
+            return
+
+        # Only from the SECOND frame onward do we compute the real delta (always cleanly from 0)
+        dx_pixel = x_mouse - self.mouse_start_pos[0]
+        dy_pixel = y_mouse - self.mouse_start_pos[1]
+
+        # =====================================================================
+        # SEPARATE MOUSE LOGIC: CONTROL POINT MOVEMENT ALONG THE BOX WALLS
+        # =====================================================================
+        idx = getattr(self, 'active_control_point_idx', None)
+        
+        if idx is not None and self.transform_mode == 'C':
+            # =====================================================================
+            # NEU: KAMERA-VEKTOREN-MATHEMATIK NACH GANZ OBEN ZIEHEN!
+            # =====================================================================
+            # (Here we calculate dx_pixel and dy_pixel using your proven method)
+            camera = self.plotter.camera
+            direction = np.array(camera.focal_point) - np.array(camera.position)
+            direction_norm = direction / np.linalg.norm(direction)
+            view_up = np.array(camera.up)
+            view_right = np.cross(direction_norm, view_up)
+            view_right /= np.linalg.norm(view_right)
+
+            # The vector is now available from the first moment for ALL modes!
+            move_vector = (dx_pixel * view_right * 0.015) + (dy_pixel * view_up * 0.015)
+
+            # 1. Retrieve the OBB parameters of the rigid molecule box from memory
+            padding = float(self.nics_padding.text())
+            box_a, box_b, box_c, transform_matrix, eigenvectors, box_center = cuboid(self.data_.atom_points[self.id], padding)
+            
+            self.current_obb_params = (box_a, box_b, box_c, transform_matrix, box_center)
+            
+            # Richtungsvektoren der molekularen Hauptachsen (Eigenvektoren) auslesen
+            axis_x = eigenvectors[:, 0]
+            axis_y = eigenvectors[:, 1]
+            axis_z = eigenvectors[:, 2]
+
+            # 2. CORRECTION: We always copy the state freshly from the untouched starting point!
+            # This completely prevents the points from drifting away exponentially.
+            updated_control_pts = np.copy(self.initial_points)
+
+            # 3. Local axis lock along the inertial axes vs. free camera dragging
+            if self.axis_lock == 'X':
+                updated_control_pts[idx] += axis_x * (dx_pixel * 0.015)
+            elif self.axis_lock == 'Y':
+                updated_control_pts[idx] += axis_y * (dy_pixel * 0.015)
+            elif self.axis_lock == 'Z':
+                updated_control_pts[idx] += axis_z * (dy_pixel * 0.015)
+            else:
+                # Freies Ziehen basierend auf deiner Kamera-Perspektive
+                updated_control_pts[idx] += move_vector
+
+            # 4. CONSTRAINTS: Reproject into the local OBB system to constrain the walls
+            inv_transform = np.linalg.inv(transform_matrix)
+            glob_pt_hom = np.append(updated_control_pts[idx], 1.0)
+            loc_pt = (glob_pt_hom @ inv_transform.T)[:3]
+            
+            # 5. Store values in the local memory
+            self.local_control_pts[idx] = loc_pt
+            
+            # Update the global position in permanent storage
+            # We update ONLY the active point; the other two remain at the initial_points state
+            self.global_control_pts = np.copy(updated_control_pts)
+            loc_pt_hom = np.append(loc_pt, 1.0)
+            self.global_control_pts[idx] = (loc_pt_hom @ transform_matrix.T)[:3]
+
+            # =====================================================================
+            # 6. RECALCULATE THE LIVE INTEGRAL GRID IN THE 2D SYSTEM (your projection)
+            # =====================================================================
+            coords = self.global_control_pts
+            p1, p2, p3 = coords[0], coords[1], coords[2]
+            
+            u_vec = p2 - p1
+            u_axis = u_vec / np.linalg.norm(u_vec)
+            normal_axis = np.cross(p2 - p1, p3 - p1)
+            normal_axis /= np.linalg.norm(normal_axis)
+            v_axis = np.cross(normal_axis, u_axis)
+            
+            local_u = [0.0, np.dot(p2 - p1, u_axis), np.dot(p3 - p1, u_axis)]
+            local_v = [0.0, np.dot(p2 - p1, v_axis), np.dot(p3 - p1, v_axis)]
+            
+            n_x = int(self.rect_x.text()) if hasattr(self, 'rect_x') else 10
+            n_y = int(self.rect_y.text()) if hasattr(self, 'rect_y') else 10
+            u_vals = np.linspace(min(local_u), max(local_u), n_x)
+            v_vals = np.linspace(min(local_v), max(local_v), n_y)
+            
+            U, V = np.meshgrid(u_vals, v_vals)
+            grid_x = p1[0] + U * u_axis[0] + V * v_axis[0]
+            grid_y = p1[1] + U * u_axis[1] + V * v_axis[1]
+            grid_z = p1[2] + U * u_axis[2] + V * v_axis[2]
+            
+            # Override the visual preview mesh in memory
+            self.preview_plane_mesh = pv.StructuredGrid(grid_x, grid_y, grid_z)
+            
+            # 7. PUSH THE REDRAW
+            self._redraw_and_render(self.data_, clear=False, reset=False)
+            return # REQUIRED: prevents the subsequent molecule-move block from firing!
+
+        # =================================================================
+        # === NEW MODE 'T': GEOMETRIC AXIS AND DIHEDRAL TORSION ===
+        # =================================================================
+        if self.transform_mode == 'T':
+            self.check_temp_key()
+            num_rosa = len(self.rosa_highlight_ids)
+            updated_points = np.copy(self.initial_points)
+
+            d_pixel = dx_pixel - dy_pixel # combines x and y movement!   
+            # -------------------------------------------------------------
+            # CASE A0: 1 pink atom -> translation along the bond axis
+            # -------------------------------------------------------------
+            if num_rosa == 1:
+                frag_idx = self.highlight_ids
+                frag_points = np.array([self.initial_points[idx] for idx in frag_idx])
+                frag_center = frag_points.mean(axis=0)
+
+                anker_point = self.initial_points[self.rosa_highlight_ids[0]]
+
+                axis_vector = frag_center - anker_point
+                move_vector = axis_vector * d_pixel * 0.01 # process mouse movement
+
+                updated_points[self.highlight_ids] = self.initial_points[self.highlight_ids] - move_vector
+
+                # calculate Live-Feedback 
+                updated_frag_center = updated_points[self.highlight_ids].mean(axis=0)
+                dist = np.linalg.norm(updated_frag_center - anker_point)
+                
+                self.geo_label.setText("distance [Å]")
+                self.lineEdit_2.setText(f"{dist:.4f}")
+
+            # -------------------------------------------------------------
+            # CASE A: 2 pink atoms -> rotation about the free bond axis
+            # -------------------------------------------------------------
+            elif num_rosa == 2:
+                theta = d_pixel * 0.01  # process mouse movement
+                
+                idx_A = self.rosa_highlight_ids[0]
+                idx_B = self.rosa_highlight_ids[1]
+                pos_A = self.initial_points[idx_A]
+                pos_B = self.initial_points[idx_B]
+                
+                axis_vector = pos_B - pos_A
+                norm_v = np.linalg.norm(axis_vector)
+                if norm_v < 0.001: return
+                u = axis_vector / norm_v
+                
+                ux = np.array([[0.0, -u[2], u[1]], [u[2], 0.0, -u[0]], [-u[1], u[0], 0.0]])
+                R = np.eye(3) + np.sin(theta) * ux + (1.0 - np.cos(theta)) * np.dot(ux, ux)
+                
+                local_coords = self.initial_points[self.highlight_ids] - pos_A
+                updated_points[self.highlight_ids] = np.dot(local_coords, R.T) + pos_A
+                
+                # use AUX procedure to calculate new values
+                dihedral_deg, success = self._get_current_dihedral_2(updated_points)
+                if success:
+                    self.geo_label.setText("dihedral twist[°]")
+                    self.lineEdit_2.setText(f"{dihedral_deg:.2f}")
+                else:
+                    self.geo_label.setText("dihedral twist [°]")
+                    self.lineEdit_2.setText(f"{np.degrees(theta):.2f}")
+
+            # -------------------------------------------------------------
+            # CASE B: 3 pink atoms -> bond angle
+            # -------------------------------------------------------------
+            elif num_rosa == 3:
+                theta = d_pixel * 0.01   # mouse movement
+                
+                idx_R0 = self.rosa_highlight_ids[0]
+                idx_R1 = self.rosa_highlight_ids[1]  # Vertex
+                idx_R2 = self.rosa_highlight_ids[2]
+                
+                v1 = self.initial_points[idx_R0] - self.initial_points[idx_R1]
+                v2 = self.initial_points[idx_R2] - self.initial_points[idx_R1]
+                
+                plane_normal = np.cross(v1, v2)
+                norm_v = np.linalg.norm(plane_normal)
+                if norm_v < 0.001: return
+                u = plane_normal / norm_v
+                
+                ux = np.array([[0.0, -u[2], u[1]], [u[2], 0.0, -u[0]], [-u[1], u[0], 0.0]])
+                R = np.eye(3) + np.sin(theta) * ux + (1.0 - np.cos(theta)) * np.dot(ux, ux)
+                
+                local_coords = self.initial_points[self.highlight_ids] - self.initial_points[idx_R1]
+                updated_points[self.highlight_ids] = np.dot(local_coords, R.T) + self.initial_points[idx_R1]
+                
+                # use AUX procedure
+                angle_deg = self._get_current_angle(updated_points)
+                self.geo_label.setText("new angle [°]:")
+                self.lineEdit_2.setText(f"{angle_deg:.2f}")
+
+            # -------------------------------------------------------------
+            # CASE C: >= 4 pink atoms -> dihedral 
+            # -------------------------------------------------------------
+            elif num_rosa >= 4:
+                theta = d_pixel * 0.01  # mouse movement
+                
+                idx_R1 = self.rosa_highlight_ids[1]
+                idx_R2 = self.rosa_highlight_ids[2]
+                pos_R1 = self.initial_points[idx_R1]
+                pos_R2 = self.initial_points[idx_R2]
+                
+                axis_vector = pos_R2 - pos_R1
+                norm_v = np.linalg.norm(axis_vector)
+                if norm_v < 0.001: return
+                u = axis_vector / norm_v
+                
+                ux = np.array([[0.0, -u[2], u[1]], [u[2], 0.0, -u[0]], [-u[1], u[0], 0.0]])
+                R = np.eye(3) + np.sin(theta) * ux + (1.0 - np.cos(theta)) * np.dot(ux, ux)
+                
+                local_coords = self.initial_points[self.highlight_ids] - pos_R1
+                updated_points[self.highlight_ids] = np.dot(local_coords, R.T) + pos_R1
+                
+                # use AUX procedures
+                dihedral_deg = self._get_current_dihedral_4(updated_points)
+                self.geo_label.setText("new dihedral [°]:")
+                self.lineEdit_2.setText(f"{dihedral_deg:.2f}")
+
+            # ---- Save Data and Render ----
+            self.data_.atom_points[self.id] = updated_points
+            self.dataset_dict[self.data_.name].atom_points[self.id] = self.data_.atom_points[self.id]
+            self._redraw_and_render(self.data_, reset=False)
+
+        else:
+            self.check_temp_key()
+            # 
+            camera = self.plotter.camera
+            direction = np.array(camera.focal_point) - np.array(camera.position)
+            direction_norm = direction / np.linalg.norm(direction)
+            view_up = np.array(camera.up)
+            view_right = np.cross(direction_norm, view_up)
+            view_right /= np.linalg.norm(view_right)
+
+            move_vector = (dx_pixel * view_right * 0.015) + (dy_pixel * view_up * 0.015)
+
+            updated_points = np.copy(self.initial_points)
+
+            # Calculate the translation
+            if self.transform_mode == 'M':
+                if self.axis_lock == 'X': updated_points[self.highlight_ids, 0] += dx_pixel * 0.015
+                elif self.axis_lock == 'Y': updated_points[self.highlight_ids, 1] += dy_pixel * 0.015
+                elif self.axis_lock == 'Z': updated_points[self.highlight_ids, 2] += dy_pixel * 0.015
+                else:
+                    updated_points[self.highlight_ids] += move_vector
+        
+            # WRITE DIRECTLY TO MEMORY
+            self.data_.atom_points[self.id] = updated_points
+            self.dataset_dict[self.data_.name].atom_points[self.id] = self.data_.atom_points[self.id]
+             
+            # Redraw the entire molecule smoothly using your original function
+            self._redraw_and_render(self.data_, reset=False)
+
+    def lineEdit_2_changed(self):
+        if self.transform_mode != 'T':
+            return
+        
+        try:
+            target_val = float(self.lineEdit_2.text().replace(',', '.'))
+        except ValueError:
+            return
+
+        num_rosa = len(self.rosa_highlight_ids)
+        current_points = self.data_.atom_points[self.id]
+        updated_points = np.copy(current_points)
+        
+        # Flag - instant sync with mouse, overwrites initial_points; undermines 'ESC'
+        sync_initial_points = True
+
+        # -------------------------------------------------------------
+        # CASE 1: Distance / Translation
+        # -------------------------------------------------------------
+        if num_rosa == 1:
+            frag_idx = self.highlight_ids
+            frag_center = current_points[frag_idx].mean(axis=0)
+            anker_point = current_points[self.rosa_highlight_ids]
+            
+            axis_vector = frag_center - anker_point
+            current_dist = np.linalg.norm(axis_vector)
+            if current_dist < 0.001: return
+            
+            direction = axis_vector / current_dist
+            move_vector = direction * (target_val - current_dist)
+            
+            updated_points[frag_idx] = current_points[frag_idx] + move_vector
+            
+            # 
+            sync_initial_points = False
+
+        # -------------------------------------------------------------
+        # CASE 2: Torsion (2 pink)
+        # -------------------------------------------------------------
+        elif num_rosa == 2:
+            idx_A, idx_B = self.rosa_highlight_ids[0], self.rosa_highlight_ids[1]
+            u = (current_points[idx_B] - current_points[idx_A])
+            norm_v = np.linalg.norm(u)
+            if norm_v < 0.001: return
+            u /= norm_v
+            
+            current_dihedral, success = self._get_current_dihedral_2(current_points)
+            theta = np.radians((target_val - current_dihedral + 180) % 360 - 180) if success else np.radians(target_val)
+            
+            ux = np.array([[0.0, -u[2], u[1]], [u[2], 0.0, -u[0]], [-u[1], u[0], 0.0]])
+            R = np.eye(3) + np.sin(theta) * ux + (1.0 - np.cos(theta)) * np.dot(ux, ux)
+            
+            updated_points[self.highlight_ids] = np.dot(current_points[self.highlight_ids] - current_points[idx_A], R.T) + current_points[idx_A]
+            sync_initial_points = False
+        # -------------------------------------------------------------
+        # CASE 3: Angle (3 pink)
+        # -------------------------------------------------------------
+        elif num_rosa == 3:
+            idx_R0, idx_R1, idx_R2 = self.rosa_highlight_ids[:3]
+            v1 = current_points[idx_R0] - current_points[idx_R1]
+            v2 = current_points[idx_R2] - current_points[idx_R1]
+            
+            plane_normal = np.cross(v1, v2)
+            norm_v = np.linalg.norm(plane_normal)
+            if norm_v < 0.001: return
+            u = plane_normal / norm_v
+            
+            current_angle = self._get_current_angle(current_points)
+            theta = np.radians(target_val - current_angle)
+            
+            ux = np.array([[0.0, -u[2], u[1]], [u[2], 0.0, -u[0]], [-u[1], u[0], 0.0]])
+            R = np.eye(3) + np.sin(theta) * ux + (1.0 - np.cos(theta)) * np.dot(ux, ux)
+            
+            updated_points[self.highlight_ids] = np.dot(current_points[self.highlight_ids] - current_points[idx_R1], R.T) + current_points[idx_R1]
+            sync_initial_points = False
+        # -------------------------------------------------------------
+        # CASE 4: Dihedral (>= 4 pink)
+        # -------------------------------------------------------------
+        elif num_rosa >= 4:
+            idx_R1, idx_R2 = self.rosa_highlight_ids[1], self.rosa_highlight_ids[2]
+            u = (current_points[idx_R2] - current_points[idx_R1])
+            norm_v = np.linalg.norm(u)
+            if norm_v < 0.001: return
+            u /= norm_v
+            
+            current_dihedral = self._get_current_dihedral_4(current_points)
+            theta = np.radians((target_val - current_dihedral + 180) % 360 - 180)
+            
+            ux = np.array([[0.0, -u[2], u[1]], [u[2], 0.0, -u[0]], [-u[1], u[0], 0.0]])
+            R = np.eye(3) + np.sin(theta) * ux + (1.0 - np.cos(theta)) * np.dot(ux, ux)
+            
+            updated_points[self.highlight_ids] = np.dot(current_points[self.highlight_ids] - current_points[idx_R1], R.T) + current_points[idx_R1]
+
+            sync_initial_points = False
+
+        # ---- Save Data and Render ----
+        self.data_.atom_points[self.id] = updated_points
+        self.dataset_dict[self.data_.name].atom_points[self.id] = updated_points
+        
+        # optional syn
+        if sync_initial_points:
+            self.initial_points = np.copy(updated_points)
+            
+        self._redraw_and_render(self.data_, reset=False)
+
+# ---- DRAW MO or ESP, Spin -----
     def draw_mo_cube(self):
         self.input_v_min.setEnabled(False) # relevant only for esp grid
         self.input_v_max.setEnabled(False)
@@ -959,26 +5272,28 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
             except ValueError:
                 opac = 0.5
                 self.input_opacity.setText("50")
-        index = self.file_list.currentIndex()
-        data = self.dataset_dict.get(index.data())
-        if data.type in {"mo_cube", "dens_cube", "gpaw_band_cube", "gpaw_dens_cube"}:
+
+        if self.data_.type in {"mo_cube", "dens_cube", "gpaw_band_cube", "gpaw_dens_cube"}:
             self.orb_mesh = []
             self.plotter.clear_actors()
             # plot molecule structure
-            visual_objects  = draw_mol(data.atom_points,data.atom_types, 
-                                        self.cpk_colors,self.cov_radii, self.default_radius)
+            visual_objects = draw_mol(self.data_.atom_points[self.id], self.data_.atom_types[self.id])
             for mesh, args in visual_objects:
-                self.plotter.add_mesh(mesh, smooth_shading=True, **args)
+                    self.plotter.add_mesh(mesh, smooth_shading=True, **args)
             # plot density
-            mesh_args={
+            self.mesh_args={
                     "opacity":opac, 
                     "pbr":True,            # activate PBR 
                     #"metallic":0.5,        # Metallic
                     "roughness":0.3,       # Gloss-factor
                     "smooth_shading":True
                     }
-            
-            visual_objects_raw, self.grid = draw_orb(grid=data.grid, iso=self.iso_value)
+            mesh_args = self.mesh_args
+            if self.data_.type in {"dens_cube", "gpaw_dens_cube"}:
+                iso = self.iso_value_m
+            elif self.data_.type in {"mo_cube", "gpaw_band_cube"}:
+                iso = self.iso_value
+            visual_objects_raw, self.grid = draw_orb(grid=self.data_.grid, iso=iso)
 
             # Check: Is it a single object or a MultiBlock
             if isinstance(visual_objects_raw, pv.MultiBlock):
@@ -1002,74 +5317,94 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
                 actor._orbital_index = i 
                 self.orb_mesh.append(mesh)
         else:
-            QMessageBox.information(self, "Plot", f"selected data type:'{data.type}' is not allowed for MO/Dens Cube Plot ")
+            QMessageBox.information(self, "Plot", f"selected data type:'{self.data_.type}' is not allowed for MO/Dens Cube Plot ")
     
     def draw_esp_cube(self):
         self.plotter.clear_actors()
-        selection = self.file_list.selectionModel().selectedIndexes()
-        items = [index.data() for index in selection]
-        try:
-            data_1=self.dataset_dict.get(items[0])
-            data_2=self.dataset_dict.get(items[1])
-        except Exception as e:
-            QMessageBox.information(self, "Error", f"Error '{str(e)}', please select one GPAW dens and one GPAW esp cube")
-            return
-        # Erlaubte Typen definieren
-        allowed_types = {"dens_cube", "esp_cube", "gpaw_dens_cube", "gpaw_esp_cube"}
-        selected_types = {data_1.type, data_2.type}
-
-        # 1. Prüfen, ob die gewählten Typen eine erlaubte Teilmenge sind und es zwei verschiedene sind
-        if selected_types.issubset(allowed_types) and len(selected_types) == 2:
-            
-            # 2. Daten sauber per "in"-Abfrage zuordnen
-            dens_data = next(d for d in [data_1, data_2] if d.type in {"dens_cube", "gpaw_dens_cube"})
-            esp_data = next(d for d in [data_1, data_2] if d.type in {"esp_cube", "gpaw_esp_cube"})
-            
-            # plot molecule structure
-            visual_objects = draw_mol(dens_data.atom_points, dens_data.atom_types, 
-                                      self.cpk_colors, self.cov_radii, self.default_radius)
-            for mesh, args in visual_objects:
-                self.plotter.add_mesh(mesh, smooth_shading=True, **args)
-            
-            # 3. Weiche für das richtige Zeichen-Skript anhand der GPAW-Kennung im Namen
-            if "gpaw" in dens_data.type:
-                esp_mesh, vmin, vmax, active_scalar = draw_esp_gpaw(
-                    dens_grid=dens_data.grid, esp_grid=esp_data.grid, iso_val=self.iso_value_m
-                )
-            else:
-                esp_mesh, vmin, vmax, active_scalar = draw_esp(
-                    grid_dens=dens_data.grid, grid_esp=esp_data.grid, iso_val=self.iso_value_m
-                )
-            
-            mesh_args = self.prep_esp(vmin, vmax, esp_mesh, active_scalar)
-            self.ESP_mesh = self.plotter.add_mesh(**mesh_args)
-            
+        if self.data_.type == 'combined_esp':
+                dens_data=self.data_
+                esp_data=self.data_.esp_link
         else:
-            QMessageBox.information(self, "Plot", f"Selected data types: '{data_1.type}' and '{data_2.type}' are not allowed for ESP Cube Plot.")
+            QMessageBox.information(self, "Error", f"Error, please select one DENS and one ESP cube")
+            return
+        # plot molecule structure
+        visual_objects = draw_mol(dens_data.atom_points[0], dens_data.atom_types[0])
+        for mesh, args in visual_objects:
+            self.plotter.add_mesh(mesh, smooth_shading=True, **args)
+        
+        # 3. select the appropriate drawing function based on the type of dens_data
+        if self.data_.is_gpaw:
+            esp_mesh, vmin, vmax, active_scalar = draw_esp_gpaw(
+                dens_grid=dens_data.grid, esp_grid=esp_data.grid, iso_val=self.iso_value_m
+            )
+        else:
+            esp_mesh, vmin, vmax, active_scalar = draw_esp(
+                grid_dens=dens_data.grid, grid_esp=esp_data.grid, iso_val=self.iso_value_m
+            )
+        
+        mesh_args = self.prep_esp(vmin, vmax, esp_mesh, active_scalar)
+        self.mesh_args = mesh_args
+        self.ESP_mesh = self.plotter.add_mesh(**mesh_args)
+
+    def draw_esp_cube_bak(self):
+        print(self.data_.type)
+        if not hasattr(self, 'data_') or self.data_ is None or self.data_.type != 'combined_esp':
+            QMessageBox.information(self, "Error", f"Error, please select one DENS and one ESP cube")
+            return
+            
+        self.plotter.clear_actors()
+        
+        # Plot molecule structure cleanly using the master data object
+        visual_objects = draw_mol(self.data_.atom_points[0], self.data_.atom_types[0])
+        for mesh, args in visual_objects:
+            self.plotter.add_mesh(mesh, smooth_shading=True, **args)
+        
+        # Branch using our new 'is_gpaw' flag carried inside self.data_
+      
+        if self.data_.is_gpaw:
+            esp_mesh, vmin, vmax, active_scalar = draw_esp_gpaw(
+                dens_grid=self.data_.grid, esp_grid=self.data_.esp_link.grid, iso_val=self.iso_value_m
+            )
+        else:
+            esp_mesh, vmin, vmax, active_scalar = draw_esp(
+                grid_dens=self.data_.grid, grid_esp=self.data_.esp_link.grid, iso_val=self.iso_value_m
+            )
+        
+        mesh_args = self.prep_esp(vmin, vmax, esp_mesh, active_scalar)
+        
+        # Prevent PyVista from auto-generating its own messy scalar bar
+        mesh_args['show_scalar_bar'] = False
+        self.mesh_args = mesh_args  # Cache the arguments for your redraw pipeline
+        
+        self.ESP_mesh = self.plotter.add_mesh(**mesh_args)
+        
+        # Freshly mount the user-controlled scalar bar
+        if hasattr(self.plotter, 'scalar_bars') and len(self.plotter.scalar_bars) > 0:
+            self.plotter.remove_scalar_bar()
+        if self.check_scalar_bar.isChecked():
+            self.plotter.add_scalar_bar(mapper=self.ESP_mesh.mapper, **self.sargs)
+
 
     def draw_mo_molden(self):
         self.plotter.clear_actors()
         self.orb_mesh = []
-        index = self.file_list.currentIndex()
-        data_ = self.dataset_dict.get(index.data())
-        if data_.type in {"molden", "fchk"}:
+        if self.data_.type in {"molden", "fchk"}:
             # draw molecule structure
-            visual_objects = draw_mol(data_.atom_points, data_.atom_types, 
-                                    self.cpk_colors,self.cov_radii, self.default_radius,)
+            visual_objects = draw_mol(self.data_.atom_points[self.id], self.data_.atom_types[self.id])
             for mesh, args in visual_objects:
-                self.plotter.add_mesh(mesh, smooth_shading=True, **args)
+                    self.plotter.add_mesh(mesh, smooth_shading=True, **args)
             # plot mo
             tab = self.mo_tab.currentIndex()
             index = self.mo_views[tab].currentIndex()
             if index.isValid():
                 orbital_index = index.row()
             else:  # nothing selected
-                is_unrestricted = isinstance(data_.mo_occ,(list, tuple))
+                is_unrestricted = isinstance(self.data_.mo_occ,(list, tuple))
                 if is_unrestricted:  # UKS/UHF
-                    current_occ = data_.mo_occ[tab]
+                    current_occ = self.data_.mo_occ[tab]
                     orbital_index = max([i for i, occ in enumerate(current_occ) if occ > 0.5], default=0)
                 else: # closed shell
-                    orbital_index = int(sum(data_.mo_occ)/2)-1 #select HOMO
+                    orbital_index = int(sum(self.data_.mo_occ)/2)-1 #select HOMO
                 new_model_index = self.mo_views[tab].model().index(orbital_index, 0)
                 self.mo_views[tab].setCurrentIndex(new_model_index)
             raw_text = self.input_opacity.text()
@@ -1079,14 +5414,15 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
                     except ValueError:
                         opac = 0.4
                         self.input_opacity.setText("40") 
-            mesh_args={
+            self.mesh_args={
                     "opacity":opac, 
                     "pbr":True,            # activate PBR 
                     #"metallic":0.5,        # Metallic
                     "roughness":0.3,       # Gloss-factor
                     "smooth_shading":True
                 }
-            visual_objects_raw, self.grid = draw_orb_molden(data_, orbital_index=orbital_index, 
+            mesh_args = self.mesh_args
+            visual_objects_raw, self.grid = draw_orb_molden(self.data_, orbital_index=orbital_index, 
                     spin_idx=tab, iso_level=self.iso_value, nx=self.nx, ny=self.ny, nz=self.nz, padding=self.padding)  
 
             if hasattr(visual_objects_raw, "n_blocks"):
@@ -1117,7 +5453,7 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
                 self.current_mode = "orbital"
             self.plotter.render()
         else:
-            QMessageBox.information(self, "Plot", f"selected data type:'{data_.type}' is not allowed for MO Plot ")
+            QMessageBox.information(self, "Plot", f"selected data type:'{self.data_.type}' is not allowed for MO Plot ")
 
     def draw_dens_molden(self):
         self.plotter.clear_actors()
@@ -1129,37 +5465,35 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
             except ValueError:
                 opac = 0.5
                 self.input_opacity.setText("50")
-        index = self.file_list.currentIndex()
-        data_ = self.dataset_dict.get(index.data())
-        if data_.type in {"molden", "fchk"}:
+        if self.data_.type in {"molden", "fchk"}:
             # draw molecule structure
-            visual_objects = draw_mol(data_.atom_points, data_.atom_types,
-                                    self.cpk_colors, self.cov_radii, self.default_radius)
+            visual_objects = draw_mol(self.data_.atom_points[self.id], self.data_.atom_types[self.id])
             for mesh, args in visual_objects:
-                self.plotter.add_mesh(mesh, smooth_shading=True, **args)
+                    self.plotter.add_mesh(mesh, smooth_shading=True, **args)
             # plot dens
-            mesh_args={
+            self.mesh_args={
                 "opacity":opac, 
-                "pbr":True,            # PBR aktivieren
-                #"metallic":0.5,        # Metall-Effekt
-                "roughness":0.3,       # Glanz-Faktor
+                "pbr":True,            # activate PBR
+                #"metallic":0.5,        # metallic
+                "roughness":0.3,       # gloss-factor
                 "smooth_shading":True
                 }
-            visual_objects_raw, self.grid = draw_dens(data_, iso_val=self.iso_value_m, 
+            mesh_args = self.mesh_args
+            visual_objects_raw, self.grid = draw_dens(self.data_, iso_val=self.iso_value_m, 
                             nx=self.nx, ny=self.ny, nz=self.nz, padding=self.padding)
             if hasattr(visual_objects_raw, "n_blocks"):
-            # Es ist ein MultiBlock -> in Liste von Meshes umwandeln
+            # if multiblock, convert to list of meshes
                 visual_objects = [visual_objects_raw[i] for i in range(visual_objects_raw.n_blocks)]
             else:
-            # Es ist bereits eine Liste oder ein anderes iterierbares Objekt
+            # if it is already a list or another iterable
                 visual_objects = list(visual_objects_raw)
 
             for i, item in enumerate(visual_objects):
-                # Falls draw_orb_molden Tupel (mesh, args) zurückgibt:
+                # in case draw_dens returns a tuple (mesh, args):
                 if isinstance(item, tuple):
                     mesh, args = item
                 else:
-                    # Falls es nur das Mesh direkt ist:
+                    # in case it is the mesh itself:
                     mesh = item
                     args = {}
                 # first mesh is positive orbital lobe
@@ -1175,25 +5509,24 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
                 self.current_mode = "orbital"
             self.plotter.render()
         else:
-            QMessageBox.information(self, "Plot", f"selected data type:'{data_.type}' is not allowed for Dens Plot ")
+            QMessageBox.information(self, "Plot", f"selected data type:'{self.data_.type}' is not allowed for Dens Plot ")
 
     def draw_esp_molden(self):
         self.plotter.clear_actors()
         self.orb_mesh = []
-        index = self.file_list.currentIndex()
-        data_ = self.dataset_dict.get(index.data())
-        if data_.type in {"molden", "fchk"}:
+
+        if self.data_.type == 'molden':
+            self.current_mode = "esp"
             # draw molecule structure
-            visual_objects = draw_mol(data_.atom_points, data_.atom_types, 
-                                self.cpk_colors,self.cov_radii, self.default_radius)
+            visual_objects = draw_mol(self.data_.atom_points[self.id], self.data_.atom_types[self.id])
             for mesh, args in visual_objects:
-                self.plotter.add_mesh(mesh, smooth_shading=True, **args)
+                    self.plotter.add_mesh(mesh, smooth_shading=True, **args)
             
             self.progressBar.setRange(0, 100)
             self.progressBar.setValue(0)
             self.progressBar.setFormat(f"calc ESP %p%")
             # 
-            mol, dm, surf,_ = prep_esp_molden(data_, iso_val=self.iso_value_m, 
+            mol, dm, surf,_ = prep_esp_molden(self.data_, iso_val=self.iso_value_m, 
                         nx=self.nx, ny=self.ny, nz=self.nz, padding=self.padding)
         
             self.start_time = time.time() 
@@ -1202,9 +5535,9 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
             self.esp_thread = ESPWorkerThread(dm, mol, surf)
             self.esp_thread.finished.connect(self.on_esp_finished)
             self.esp_thread.start(QThread.HighestPriority)
-            self.current_mode = "esp"
+            
         else:
-            QMessageBox.information(self, "Plot", f"selected data type:'{data_.type}' is not allowed for ESP Plot ")
+            QMessageBox.information(self, "Plot", f"selected data type:'{self.data_.type}' is not allowed for ESP Plot ")
 
     def on_esp_finished(self, result_data):
         """This function is called after calculation is finished"""
@@ -1214,7 +5547,8 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
         v_max = np.max(np.abs(total_esp))
         
         # Add Mesh to Plotter
-        mesh_args = self.prep_esp(-v_max, v_max, surf, "ESP")
+        self.mesh_args = self.prep_esp(-v_max, v_max, surf, "ESP")
+        mesh_args = self.mesh_args
         self.ESP_mesh = self.plotter.add_mesh(**mesh_args)
 
         self.progressBar.setRange(0, 100)
@@ -1241,14 +5575,11 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
     def draw_spin_dens(self):
         self.plotter.clear_actors()
         self.orb_mesh = []
-        index = self.file_list.currentIndex()
-        data_ = self.dataset_dict.get(index.data())
-        if data_.type in {"molden", "fchk"}:
+        if self.data_.type == 'molden':
             # draw molecule structure
-            visual_objects = draw_mol(data_.atom_points, data_.atom_types, 
-                                self.cpk_colors,self.cov_radii, self.default_radius)
+            visual_objects = draw_mol(self.data_.atom_points[self.id], self.data_.atom_types[self.id])
             for mesh, args in visual_objects:
-                self.plotter.add_mesh(mesh, smooth_shading=True, **args)
+                    self.plotter.add_mesh(mesh, smooth_shading=True, **args)
             # plot 
             raw_text = self.input_opacity.text()
             if raw_text: 
@@ -1257,14 +5588,15 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
                     except ValueError:
                         opac = 0.4
                         self.input_opacity.setText("40") 
-            mesh_args={
+            self.mesh_args={
                     "opacity":opac, 
                     "pbr":True,            # PBR 
                     #"metallic":0.5,        # Metallic
                     "roughness":0.3,       # Gloss
                     "smooth_shading":True
                 }
-            visual_objects_raw, self.grid = draw_spin(data_, iso_val=self.iso_value,
+            mesh_args = self.mesh_args
+            visual_objects_raw, self.grid = draw_spin(self.data_, iso_val=self.iso_value,
                                 nx=self.nx, ny=self.ny, nz=self.nz, padding=self.padding)  
 
             if hasattr(visual_objects_raw, "n_blocks"):
@@ -1295,28 +5627,27 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
             self.current_mode = "spin"
             self.plotter.render()
         else:
-            QMessageBox.information(self, "Plot", f"selected data type:'{data_.type}' is not allowed for this Plot ")
+            QMessageBox.information(self, "Plot", f"selected data type:'{self.data_.type}' is not allowed for this Plot ")
 
     def draw_spin_mapped(self):
         self.check_scalar_bar.Checked=False
         self.plotter.clear_actors()
-        index = self.file_list.currentIndex()
-        data_ = self.dataset_dict.get(index.data())
-        if data_.type in {"molden", "fchk"}:
+
+        if self.data_.type == 'molden':
+            self.current_mode = "spin-mapped"
             # draw molecule structure
-            visual_objects = draw_mol(data_.atom_points, data_.atom_types, 
-                            self.cpk_colors,self.cov_radii, self.default_radius)
+            visual_objects = draw_mol(self.data_.atom_points[self.id], self.data_.atom_types[self.id])
             for mesh, args in visual_objects:
-                self.plotter.add_mesh(mesh, smooth_shading=True, **args)
+                    self.plotter.add_mesh(mesh, smooth_shading=True, **args)
             # plot esp surface
-            surf, v_min, v_max, act_sc = draw_spin_mapped(data_, iso_val=self.iso_value_m, 
+            surf, v_min, v_max, act_sc = draw_spin_mapped(self.data_, iso_val=self.iso_value_m, 
                         nx=self.nx, ny=self.ny, nz=self.nz, padding=self.padding)
 
-            mesh_args = self.prep_esp(v_min, v_max, surf, act_sc, "SpinDens")
+            self.mesh_args = self.prep_esp(v_min, v_max, surf, act_sc, "SpinDens")
+            mesh_args = self.mesh_args
             self.ESP_mesh = self.plotter.add_mesh(**mesh_args)
-            self.current_mode = "spin-mapped"
         else:
-            QMessageBox.information(self, "Plot", f"selected data type:'{data_.type}' is not allowed for this Plot ")
+            QMessageBox.information(self, "Plot", f"selected data type:'{self.data_.type}' is not allowed for this Plot ")
 
 # ---- SAVE IMAGES ------
     def save_image(self):
@@ -1352,8 +5683,7 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
                     export_pov_header_mo(filename=path, object_name=object, 
                        trans=0.66, color_pos=self.color_pos, color_neg=self.color_neg)
                     export_pov_header_mol(filename=path)
-                    export_pov_mol(data_.atom_points,data_.atom_types,self.cov_radii, self.default_radius,
-                                   cpk_colors=self.cpk_colors, filename=path)
+                    export_pov_mol(data_.atom_points,data_.atom_types,filename=path)
                     export_pov_mo(mesh1, mesh2,filename=path, object_name=object)
                 case "dens_cube":
                     mesh2 = pv.PolyData()
@@ -1361,8 +5691,7 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
                     export_pov_header_mo(filename=path, object_name=object, 
                        trans=0.66, color_pos=self.color_pos, color_neg=self.color_neg)
                     export_pov_header_mol(filename=path)
-                    export_pov_mol(data_.atom_points,data_.atom_types, self.cov_radii, self.default_radius,
-                                   cpk_colors=self.cpk_colors, filename=path)
+                    export_pov_mol(data_.atom_points,data_.atom_types, filename=path)
                     export_pov_mo(mesh1, mesh2,filename=path, object_name=object)
                 case "molden":
                     if hasattr(self, "current_mode"):
@@ -1372,8 +5701,7 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
                                 export_pov_header_mol(filename=path)
                                 export_pov_colorbar(filename=path, cmap_name=self.color, 
                                     clim=[self.v_min,self.v_max], height=2.0, radius=0.08 )
-                                export_pov_mol(data_.atom_points,data_.atom_types,self.cov_radii, self.default_radius, 
-                                        cpk_colors=self.cpk_colors, filename=path)
+                                export_pov_mol(data_.atom_points,data_.atom_types, filename=path)
                                 export_pov_esp(self.ESP_mesh, filename=path, object_name=object, 
                                     cmap_name=self.color, clim=[self.v_min,self.v_max])
                             case "orbital":
@@ -1382,8 +5710,7 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
                                 export_pov_header_mo(filename=path, object_name=object, 
                                     trans=0.66, color_pos=self.color_pos, color_neg=self.color_neg)
                                 export_pov_header_mol(filename=path)
-                                export_pov_mol(data_.atom_points,data_.atom_types,self.cov_radii, self.default_radius, 
-                                        cpk_colors=self.cpk_colors, filename=path)
+                                export_pov_mol(data_.atom_points,data_.atom_types,filename=path)
                                 export_pov_mo(mesh1, mesh2,filename=path, object_name=object)
                             case "spin":
                                 mesh1 = self.orb_mesh[0]
@@ -1391,29 +5718,26 @@ class MoleculeApp(QtWidgets.QMainWindow, Ui_MainWindow):
                                 export_pov_header_spin(filename=path, object_name=object, 
                                     trans=0.66, color_pos=self.color_pos, color_neg=self.color_neg)
                                 export_pov_header_mol(filename=path)
-                                export_pov_mol(data_.atom_points,data_.atom_types,self.cov_radii, self.default_radius, 
-                                        cpk_colors=self.cpk_colors, filename=path)
+                                export_pov_mol(data_.atom_points,data_.atom_types, filename=path)
                                 export_pov_mo(mesh1, mesh2,filename=path, object_name=object)
                             case "spin-mapped":
                                 export_pov_header_spin_mapped(filename=path, object_name=object, trans=0.66)
                                 export_pov_header_mol(filename=path)
                                 export_pov_colorbar(filename=path, cmap_name=self.color, 
                                     clim=[self.v_min,self.v_max], height=2.0, radius=0.08 )
-                                export_pov_mol(data_.atom_points,data_.atom_types, self.cov_radii, self.default_radius,
-                                        cpk_colors=self.cpk_colors, filename=path)
+                                export_pov_mol(data_.atom_points,data_.atom_types, filename=path)
                                 export_pov_esp(self.ESP_mesh, filename=path, object_name=object, 
                                     cmap_name=self.color, clim=[self.v_min,self.v_max])
         elif len(items) ==2:  # esp cube
             data_1=self.dataset_dict.get(items[0])
             data_2=self.dataset_dict.get(items[1])
-            if {data_1.type, data_2.type} == {"dens_cube", "esp_cube"}:    
+            if {data_1.type, data_2.type} == {"dens_cube", "esp_cube"}:   # add 'gpaw_cubes!! 
                 dens_data=next(d for d in [data_1, data_2] if d.type == "dens_cube")
                 export_pov_header_esp(filename=path, object_name=object, trans=0.66)
                 export_pov_header_mol(filename=path)
                 export_pov_colorbar(filename=path, cmap_name=self.color, 
                         clim=[self.v_min,self.v_max], height=2.0, radius=0.08 )
-                export_pov_mol(dens_data.atom_points,dens_data.atom_types,self.cov_radii, self.default_radius, 
-                                   cpk_colors=self.cpk_colors, filename=path)
+                export_pov_mol(dens_data.atom_points,dens_data.atom_types, filename=path)
                 export_pov_esp(self.ESP_mesh, filename=path, object_name=object, 
                                cmap_name=self.color, clim=[self.v_min,self.v_max])
             else:
@@ -1541,8 +5865,8 @@ if __name__ == '__main__':
         #print(f"Auto-Config: PySCF uses {n_threads} Threads.")
     except Exception as e:
         print(f"Could not set Threads automatically: {e}")
-
-    window = MoleculeApp()
+        
+    window = OrbVista()
     window.show() 
 
     if platform.system() == "Darwin":
@@ -1551,3 +5875,96 @@ if __name__ == '__main__':
         window.activateWindow()
     
     sys.exit(app.exec())
+
+"""
+#- check tempkey for cube, molden, fchk (create copy if modified) --> solved
+#- redraw (save surface and scalars to self.data_) --> solved
+- 2D Slicing, implement MO, Dens, ESP, Spin (+ align opacity, cmap etc.)
+- clean up NICS Plot (one button?)
+- implement NICS Input for iso-density surface
+- check export for above
+- export freq animation
+- put StepView, FreqList, MOList on different Tabs??
+- create html multi-page manual
+- add '*'-logic for saved/unsaved 'new' molecules (also mind 'NEB Tool')
+
+Roadmap for next Version:
+- animate and export (mp4, povray, blender) iso value sweep
+- animate and export (mp4, povray, blender) 2D Slicing, like CT Scan
+- animate and export (mp4, povray, blender) MO Excitation (e.g. HOMO/LUMO) 
+"""
+
+# ==============================================================================
+# ORBVISTA MOLECULE EDITOR MANUAL (BLENDER-STYLE KEYMAP)
+# ==============================================================================
+# SELECTION:
+# - LMB Click          : Select/Toggle target atom/fragment (Yellow - Level 1)
+# - SHIFT + LMB Click  : Select target geometry anchors/axis (Pink - Level 2)
+# - ENTER / SPACE / ESC: Clear all highlights & restore standard camera auto-zoom
+#
+# MANIPULATION (BUTTONS / COMBOBOXES):
+# - Delete Button      : Trims selected atoms from NumPy arrays instantly
+# - Change Button      : Swaps element type & adapts bond length via covalent radii (from listbox above)
+# - Add Atom Button    : Spawns VSEPR atom & auto-selects it for continuous clicking (from listbox above)
+# - Add Group          :  adds selected group (from listbox above) via Rodrigues alignment
+#                        (If nothing selected, spawns unbound guest e.g. H2O at 0,0,0)
+# - Replace Frag       : substitutes selected atom by fragment (from listbox above)
+#
+# - Second Option      : 'Q'-RightClick Menu
+#
+# - Key 'M' (Move)    : Free translation of Yellow fragment parallel to screen plane
+#                       optional: select (fix) one axis: x, y, z         
+# - Key 'T' (free Transform)  : Advanced multi-level geometric rotation based on Pink atoms:
+#    -> 1 Pink Atom    : Move Fragments (yellow) along Bond Vector (yellow_center - pink atom)
+#    -> 2 Pink Atoms   : Bond Torsion / Ring Flop (Rigid rotation around covalent line)
+#    -> 3 Pink Atoms   : Angle Bending (Rotates inside plane around middle vertex)
+#    -> 4 Pink Atoms   : Dihedral Torsion (Adjusts absolute phase between 2 planes)
+#
+# - Key 'C'             : Control Points (Bounding Plane)
+#
+# CONFIRMATION:
+# - ENTER / SPACE      : Merge arrays, destroy temporary layered masks & reset view
+# - ESCAPE             : Cancel transformation & snap back to frozen initial points
+# ==============================================================================
+
+# ==============================================================================
+# ORBVISTA TEMPLATE & FRAGMENT WORKFLOW MANUAL (*.obd)
+# ==============================================================================
+#
+# ARCHITECTURE OVERVIEW:
+# The fragment system is strictly split into two independent domains:
+# 1. Production World (Molecule Editor Tab):
+#    - Uses stable, parsed databases (self.database_list, self.db_box).
+#    - Acts as a read-only consumer of *.obd files or the built-in default library.
+#    - Prioritizes master molecules; selecting a master resets the template box to " ".
+#
+# 2. Workshop World (Template Editor Tab):
+#    - Isolated environment for creating, modifying, and deleting fragments.
+#    - Operates on self.temp_list and self.temp_dict. Changes are written to disk
+#      by completely rewriting the target *.obd file (Single Source of Truth).
+#
+# GEOMETRIC & INDEX CONVENTIONS FOR FRAGMENTS:
+# To ensure the Rodrigues rotation algorithm and attachment logic work without 
+# singularities or broken bonds, every template must follow these 3 rules:
+#   - anchor_idx: The core bonding center of the fragment (e.g., C, O, N), 
+#     ideally positioned near the origin [0.0, 0.0, 0.0]. Visualized in YELLOW.
+#   - replace_vector_idx: The specific leaving group atom (usually the binding 
+#     H-atom) that defines the attachment axis. Visualized in PINK.
+#   - Context Rule: When attached to a highlighted atom, the binding H is removed. 
+#     When clicked into empty space, the fragment is added as a fully saturated, 
+#     independent molecule (e.g., H2O, CH4).
+#
+# WORKFLOW STEPS IN TEMPLATE EDITOR:
+# 1. Load an existing *.obd database via 'Open DB (Processing)' or create a new one.
+# 2. Select an existing template from the list (loads geometry, metadata, and 
+#    automatically restores the yellow anchor & pink replacement highlights) 
+#    or prepare a new structure in the viewer.
+# 3. Define/Adjust attachment atoms in the 3D viewport:
+#    - Normal Click on atom = Set Anchor Atom (Yellow)
+#    - Shift + Click on atom = Set Replacement/Vector Atom (Pink)
+# 4. Fill out Name, Level (e.g., PM7), and Comment.
+# 5. Click 'Save to DB': Automatically detects if the name exists (asks for 'Modify') 
+#    or appends it as new, then rewrites the *.obd file to disk.
+# ==============================================================================
+
+    
