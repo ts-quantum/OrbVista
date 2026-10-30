@@ -6832,15 +6832,15 @@ class OrbVista(QtWidgets.QMainWindow):
                         try:
                             self.plotter.close_movie()
                         except Exception as e:
-                            print(f"Safe movie closure warning: {e}")
+                            self.lineEdit.setText(f"Safe movie closure warning: {e}")
 
                     # 2. Forcefully delete the half-written MP4 file from disk
                     if filename and os.path.exists(filename):
                         try:
                             os.remove(filename)
-                            print(f"Unfinished animation file safely deleted: {filename}")
+                            self.lineEdit.setText(f"Unfinished animation file safely deleted: {os.path.basename(filename)}")
                         except Exception as e:
-                            print(f"Could not delete temporary MP4 file: {e}")
+                            self.lineEdit.setText(f"Could not delete temporary MP4 file: {e}")
 
                     # 3. Reset GUI
                     self.progressBar.setRange(0, 100)
@@ -6883,8 +6883,12 @@ class OrbVista(QtWidgets.QMainWindow):
                     plotter.close() # closes Movie-Stream and the internal window
                     # plotter still needed
                     plotter.render() 
+                self.lineEdit.setText("MP4 Export completed.")
             except Exception as e:
-                self.log(f"error: {e}", "error")
+                self.lineEdit.setText(f"error: {e}", "error")
+
+            self.progressBar.setVisible(False)
+            self.abort.setVisible(False)
             self._redraw_and_render(self.data_)
 
     def on_freq_success(self, s_name):

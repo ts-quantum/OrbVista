@@ -136,7 +136,7 @@ class MoleculeData:
                 atom_types.append(np.array(types))
                 atom_points.append(np.array(coords))
                 cursor += num_atoms + 2
-
+                
                 np_types = np.array(types)
                 c_count = np.sum(np_types == 6)
                 h_count = np.sum(np_types == 1)

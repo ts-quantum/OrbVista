@@ -40,9 +40,9 @@
    <widget class="QLabel" name="formula_label">
     <property name="geometry">
      <rect>
-      <x>830</x>
+      <x>890</x>
       <y>610</y>
-      <width>211</width>
+      <width>161</width>
       <height>20</height>
      </rect>
     </property>
@@ -1404,7 +1404,7 @@ Opacity %</string>
    <widget class="QLineEdit" name="lineEdit_2">
     <property name="geometry">
      <rect>
-      <x>360</x>
+      <x>410</x>
       <y>640</y>
       <width>113</width>
       <height>21</height>
@@ -1414,7 +1414,7 @@ Opacity %</string>
    <widget class="QLabel" name="lineEdit">
     <property name="geometry">
      <rect>
-      <x>240</x>
+      <x>290</x>
       <y>610</y>
       <width>571</width>
       <height>20</height>
@@ -1427,7 +1427,7 @@ Opacity %</string>
    <widget class="QLabel" name="geo_label">
     <property name="geometry">
      <rect>
-      <x>240</x>
+      <x>290</x>
       <y>640</y>
       <width>111</width>
       <height>16</height>
@@ -1457,7 +1457,7 @@ Opacity %</string>
      </rect>
     </property>
     <property name="currentIndex">
-     <number>0</number>
+     <number>1</number>
     </property>
     <widget class="QWidget" name="xyz">
      <widget class="QWidget" name="profile_view" native="true">
@@ -1555,19 +1555,12 @@ Opacity %</string>
        <rect>
         <x>0</x>
         <y>290</y>
-        <width>121</width>
+        <width>113</width>
         <height>32</height>
        </rect>
       </property>
-      <property name="contextMenuPolicy">
-       <enum>Qt::NoContextMenu</enum>
-      </property>
       <property name="text">
        <string>🎬Play / Pause</string>
-      </property>
-      <property name="icon">
-       <iconset theme="applications-multimedia">
-        <normaloff>.</normaloff>.</iconset>
       </property>
      </widget>
     </widget>

@@ -7,6 +7,7 @@ from pathlib import Path
 from collections import defaultdict
 from pyscf import lib
 from PySide6.QtCore import QThread, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QComboBox, QSpinBox, QDialogButtonBox
 from modules.draw import get_validated_dm
 from modules.draw import cpk_colors, cov_radii, default_radius, get_radius_by_group
@@ -169,12 +170,33 @@ def export_pov_mol(points, atom_types, filename="test.inc", is_gpaw=False):
         f.write(f"#declare AtomsGroup = union {{\n")
         for i, pos in enumerate(points):
             val = int(atom_types[i])
-            # get colors from Color Dictionary
-            color_name = cpk_colors.get(val, "magenta")
-            # Conversion of Names to RGB for POV-Ray 
-            rgb = {"white": "<1,1,1>", "gray": "<.3,.3,.3>", "blue": "<0,0,1>", 
-                "red": "<1,0,0>", "orange": "<1, 0.55, 0>", "yellow": "<1,1,0>", 
-                "brown": "<1,0.65,0>", "darkred": "<0.5,0,0>", "green": "<0, 0.82,0>"}.get(color_name, "<1,0,1>")
+
+            # Fetch the raw color entry from your global cpk_colors dictionary
+            raw_color = cpk_colors[val]
+            
+            # --- FIX: DETECT AND RE-ORDER 8-DIGIT HEX STRINGS (RGBA -> ARGB) ---
+            if isinstance(raw_color, str) and raw_color.startswith("#"):
+                clean_hex = raw_color.lstrip('#')
+                if len(clean_hex) == 8:
+                    # Slices out RRGGBB from the front and AA from the back, 
+                    # then rearranges it to Qt's expected #AARRGGBB format
+                    rgba_to_argb = "#" + clean_hex[6:8] + clean_hex[0:6]
+                    q_color = QColor(rgba_to_argb)
+                else:
+                    q_color = QColor(raw_color)
+            else:
+                # Standard X11 string names ("white", "darkgreen") are processed normally
+                q_color = QColor(raw_color)
+            
+            if q_color.isValid():
+                # Extract normalized float RGB values directly from the Qt Engine (0.0 to 1.0)
+                r = q_color.redF()
+                g = q_color.greenF()
+                b = q_color.blueF()
+                rgb_str = f"<{r:.4f}, {g:.4f}, {b:.4f}>"
+            else:
+                # Emergency fallback to magenta if an entry is completely unparsable
+                rgb_str = "<1.0000, 0.0000, 1.0000>"
 
             atomic_num = int(atom_types[i])
             match atomic_num:
@@ -190,7 +212,7 @@ def export_pov_mol(points, atom_types, filename="test.inc", is_gpaw=False):
                     rad_var = "atom_rad_def"
 
             f.write(f"  sphere {{ <{pos[0]:.4f}, {pos[1]:.4f}, {pos[2]:.4f}>, {rad_var}\n")
-            f.write(f"    pigment {{ color rgb {rgb} filter trans_atom }}\n")
+            f.write(f"    pigment {{ color rgb {rgb_str} filter trans_atom }}\n")
             f.write("    finish { AtomFinish }\n")
             f.write("  }\n")
         f.write("}\n")
@@ -821,7 +843,6 @@ class OneFileExportWorker(QThread):
                 # We check both our custom abort flag AND the native Qt interruption trigger.
                 # If either is active, we stop immediately!
                 if self._abort or self.isInterruptionRequested():
-                    print(f"Worker thread received abort signal at frame {i}. Exiting cleanly.")
                     # Clean up the graphics context before leaving to prevent VTK memory deadlocks
                     pl.close()
                     return  # Stop the thread execution right here without emitting 'finished'
