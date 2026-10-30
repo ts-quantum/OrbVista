@@ -1,24 +1,36 @@
 import matplotlib.cm as cm
 import matplotlib.pyplot as plt
 import numpy as np
+import os
 import pyvista as pv
 from pathlib import Path
 from collections import defaultdict
 from pyscf import lib
 from PySide6.QtCore import QThread, Signal
+from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QComboBox, QSpinBox, QDialogButtonBox
 from modules.draw import get_validated_dm
-from modules.draw import cpk_colors, cov_radii, default_radius
+from modules.draw import cpk_colors, cov_radii, default_radius, get_radius_by_group
+
+def export_pov_header_mol_only(filename="test.inc", object_name="name"):
+    base_name=os.path.splitext(os.path.basename(filename))[0]
+    with open(filename, 'w') as f:
+        f.write(f"""\
+// created with OrbVista by Dr. Tobias Schulz
+// MO Cube Object Object: #include "{base_name}.inc" into povray
+//use "object{{{object_name}}}" in code
+//
+        """) 
 
 def export_pov_header_mo(filename="test.inc", object_name="name", 
                        trans=0.66, color_pos="#F60505F3", 
                        color_neg="#1D09F0EF"):
     rgb_pos = pv.Color(color_pos).float_rgb
     rgb_neg = pv.Color(color_neg).float_rgb
-
+    base_name=os.path.splitext(os.path.basename(filename))[0]
     with open(filename, 'w') as f:
         f.write(f"""\
 // created with OrbVista by Dr. Tobias Schulz
-// MO Cube Object Object: #include "{object_name}.inc" into povray
+// MO Cube Object Object: #include "{base_name}.inc" into povray
 //use "object{{{object_name}}}" in code
 //declare Variables
 #declare trans = {trans}; //Mesh Transparency
@@ -33,13 +45,14 @@ def export_pov_header_mo(filename="test.inc", object_name="name",
 //
         """) 
 
-def export_pov_header_esp(filename="test.inc", object_name="name", trans=0.66):
+def export_pov_header_esp(filename="test.inc", object_name="name", trans=0.66, name="Colorbar"):
+    base_name=os.path.splitext(os.path.basename(filename))[0]
     with open(filename, 'w') as f:
         f.write(f"""\
 // created with OrbVista by Dr. Tobias Schulz
-// ESP Surface Object: #include "{object_name}.inc" into povray
+// ESP Surface Object: #include "{base_name}.inc" into povray
 // use "object{{{object_name}}}" in code
-// Scalar_Bar is also available as "Colorbar"
+// Scalar_Bar is also available as "{name}"
 //declare Variables
 #declare trans = {trans}; //Mesh Transparency
 //
@@ -50,11 +63,11 @@ def export_pov_header_spin(filename="test.inc", object_name="name",
                        color_neg="#1D09F0EF"):
     rgb_pos = pv.Color(color_pos).float_rgb
     rgb_neg = pv.Color(color_neg).float_rgb
-
+    base_name=os.path.splitext(os.path.basename(filename))[0]
     with open(filename, 'w') as f:
         f.write(f"""\
 // created with OrbVista by Dr. Tobias Schulz
-// Spin Density Object Object: #include "{object_name}.inc" into povray
+// Spin Density Object Object: #include "{base_name}.inc" into povray
 //use "object{{{object_name}}}" in code
 //declare Variables
 #declare trans = {trans}; //Mesh Transparency
@@ -71,13 +84,14 @@ def export_pov_header_spin(filename="test.inc", object_name="name",
 //
         """) 
 
-def export_pov_header_spin_mapped(filename="test.inc", object_name="name", trans=0.66):
+def export_pov_header_spin_mapped(filename="test.inc", object_name="name", trans=0.66, name="Colorbar"):
+    base_name=os.path.splitext(os.path.basename(filename))[0]
     with open(filename, 'w') as f:
         f.write(f"""\
 // created with OrbVista by Dr. Tobias Schulz
-// Mapped Spin Density Object: #include "{object_name}.inc" into povray
+// Mapped Spin Density Object: #include "{base_name}.inc" into povray
 // use "object{{{object_name}}}" in code
-// Scalar_Bar is also available as "Colorbar"
+// Scalar_Bar is also available as "{name}"
 //declare Variables
 #declare trans = {trans}; //Mesh Transparency
 //
@@ -92,6 +106,7 @@ def export_pov_header_mol(filename="test.inc"):
 #declare trans_bd = 0;
 #declare trans_atom = 0;
 //atom radius
+#declare atom_rad_special = 0.05;
 #declare atom_rad_h = 0.24;
 #declare atom_rad_2 = 0.35;
 #declare atom_rad_3 = 0.42;
@@ -112,7 +127,7 @@ def export_pov_header_mol(filename="test.inc"):
         """)
 
 def export_pov_colorbar(filename="test.inc", cmap_name="bwr", clim=[-0.02,0.02],
-                        height=2.0, radius=0.08 ):
+                        height=2.0, radius=0.08, name="Colorbar", title="Legend" ):
     v_min, v_max = clim
     cmap = plt.get_cmap(cmap_name)
     num_samples = 10 
@@ -137,10 +152,10 @@ def export_pov_colorbar(filename="test.inc", cmap_name="bwr", clim=[-0.02,0.02],
         # text { ttf "font.ttf" "string" thickness, offset }
         label_min = f'text {{ ttf "{font_name}" "{v_min:.2f}" 0.05, 0 pigment {{ rgb 1 }} finish {{ ambient 1 diffuse 0 }} scale 0.35 }}'
         label_max = f'text {{ ttf "{font_name}" "{v_max:.2f}" 0.05, 0 pigment {{ rgb 1 }} finish {{ ambient 1 diffuse 0 }} scale 0.35 }}'
-        label_legend = f'text {{ ttf "{font_name}" "Legend" 0.05, 0 pigment {{ rgb 1 }} finish {{ ambient 1 diffuse 0 }} scale 0.35 }}'
+        label_legend = f'text {{ ttf "{font_name}" "{title}" 0.05, 0 pigment {{ rgb 1 }} finish {{ ambient 1 diffuse 0 }} scale 0.35 }}'
 
         # 3. Combine Cylinder and Text Label
-        f.write("#declare Colorbar = union {\n")
+        f.write(f"#declare {name} = union {{\n")
         f.write("  object { Bar }\n")
         f.write(f"  object {{ {label_min} translate <{text_offset_x}, 0, 0> }}\n")
         f.write(f"  object {{ {label_max} translate <{text_offset_x}, {height - 0.2}, 0> }}\n")
@@ -148,7 +163,7 @@ def export_pov_colorbar(filename="test.inc", cmap_name="bwr", clim=[-0.02,0.02],
         f.write("}\n")
 
 ##############################################################
-def export_pov_mol(points, atom_types, filename="test.inc", ):
+def export_pov_mol(points, atom_types, filename="test.inc", is_gpaw=False):
     #AtomsGroup
     with open(filename, 'a') as f:
         f.write(f"#declare AtomsGroup = union {{\n")
@@ -163,6 +178,8 @@ def export_pov_mol(points, atom_types, filename="test.inc", ):
 
             atomic_num = int(atom_types[i])
             match atomic_num:
+                case _ if -10 <= atomic_num <= 0:
+                    rad_var = "atom_rad_special"
                 case 1: # Hydrogen
                     rad_var = "atom_rad_h"
                 case _ if 3 <= atomic_num <= 10: # 2nd period (He-Ne)
@@ -185,8 +202,9 @@ def export_pov_mol(points, atom_types, filename="test.inc", ):
             rad_i = cov_radii.get(type_i, default_radius)
             for j in range(i + 1, len(points)):
                 type_j = int(atom_types[j])
-                rad_j = cov_radii.get(type_j, default_radius) 
-                bd_threshold = rad_i + rad_j + 0.6
+                rad_j = cov_radii.get(type_j, default_radius)
+                corr = 0 if is_gpaw else 0.6
+                bd_threshold = rad_i + rad_j + corr
                 dist = np.linalg.norm(points[i] - points[j])
                 # Threshold for Bonds in Angstrom
                 if 0.6 < dist < bd_threshold:
@@ -385,24 +403,37 @@ def export_mol_only(filename="test.inc", object_name="name"):
         """)
 
 ###### BLENDER SCALEBAR ######
-def create_3d_colorbar_group(v_min, v_max, mode="esp", cmap_name="rainbow", height=1.5, width=0.15):
+def create_3d_colorbar_group(v_min, v_max, mode, cmap_name="rainbow", height=1.5, width=0.15):
     """
     Creates a compact 3D colorbar. 
     Height reduced from 3.0 to 1.5, width from 0.3 to 0.15.
     """
     visuals = [] 
     
-    # 1. Rectangular Bar
-    # Position shifted closer to the center (x=3.5 instead of 5)
-    cb_poly = pv.Plane(center=(3.5, 0.0, 0.0), direction=(1, 0, 0), 
-                       i_size=width, j_size=height)
+        # =====================================================================
+    # 1. Solid 3D Colorbar (TRUE VOLUMETRIC BOX FOR PERFECT SHADING)
+    # =====================================================================
+    # We construct the scale bar directly as a true 3D solid cuboid (Box).
+    # This guarantees closed geometry and perfect color maps on ALL 6 sides!
+    thick_box = pv.Box(bounds=(
+        3.5, 3.505,          # X-Ausdehnung: Hauchdünne Dicke von 0.005 Einheiten
+        -height/2, height/2, # Y-Ausdehnung: Die volle vertikale Höhe der Skala
+        -width/2, width/2    # Z-Ausdehnung: Die Breite der Skala im Raum
+    ))
     
-    y_min, y_max = np.min(cb_poly.points[:, 1]), np.max(cb_poly.points[:, 1])
-    norm_values = np.interp(cb_poly.points[:, 1], (y_min, y_max), (v_min, v_max))
-    cb_poly.point_data["cb_scalars"] = norm_values
+    # Extract the clean flat NumPy points array of the 3D solid box
+    box_points = thick_box.points
     
-    # Material name 'emit_scale' helps us identify it in Blender for emission setup
-    visuals.append((cb_poly, "scale_bar_emit", {
+    # Linear interpolation of color values along the vertical Y-axis (box_points[:, 1])
+    # This precisely maps the color gradient symmetrically onto every face!
+    y_min, y_max = np.min(box_points[:, 1]), np.max(box_points[:, 1])
+    norm_values = np.interp(box_points[:, 1], (y_min, y_max), (v_min, v_max))
+    
+    # Inject the flawless 3D scalar mapping directly into the object attributes
+    thick_box.point_data["cb_scalars"] = norm_values
+    
+    # Material name remains fully intact for your automatic Blender emission shader loops
+    visuals.append((thick_box, "scale_bar_emit", {
         "scalars": "cb_scalars", 
         "cmap": cmap_name, 
         "clim": [v_min, v_max]
@@ -427,7 +458,7 @@ def create_3d_colorbar_group(v_min, v_max, mode="esp", cmap_name="rainbow", heig
     visuals.append((txt_max, "lbl_max_emit", label_args))
     
     # Title (above)
-    title_str = "ESP [a.u.]" if mode == "esp" else "Spin [a.u.]"
+    title_str = mode
     txt_title = pv.Text3D(title_str, depth=text_depth)
     txt_title.scale(text_scale * 1)
     txt_title.translate([3.4, height/2 + 0.2, 0])
@@ -558,6 +589,11 @@ class CubeWorkerThread(QThread):
         self.ny = ny
         self.nz = nz
         self.padding = padding
+        self._abort = False
+
+    def abort(self):
+        """Sets the flag to signal an early exit strategy between calculation stages."""
+        self._abort = True
 
     def run(self):
         try:
@@ -568,6 +604,11 @@ class CubeWorkerThread(QThread):
             mol = self.data_obj.mol
 
             dm = get_validated_dm(mol, self.data_obj.mo_coeff, self.data_obj.mo_occ)
+
+            # === Exit Point 1 ===
+            if self._abort or self.isInterruptionRequested():
+                print("CubeWorker aborted cleanly before grid definition.")
+                return
             
             # 2. Grid Definition directly in BOHR (Standard for Cube-Files)
             # large padding to prevent cut-off
@@ -590,10 +631,19 @@ class CubeWorkerThread(QThread):
             
             # Generate all Grid Points
             grid_points = lib.cartesian_prod([xs, ys, zs])
+            # === Exit Point 2 ===
+            if self._abort or self.isInterruptionRequested():
+                print("CubeWorker aborted cleanly before heavy ESP integration.")
+                return
             
             # 3. ESP-Calculation
             v_mat = mol.intor('int1e_grids', grids=grid_points)
             v_elec = -np.einsum('kij,ij->k', v_mat, dm)
+
+            # === Exit Point 3 ===
+            if self._abort or self.isInterruptionRequested():
+                print("CubeWorker aborted cleanly between electron and nuclear V-calculation.")
+                return
             
             at_charges = mol.atom_charges()
             diff = grid_points[:, None, :] - at_coords_bohr[None, :, :]
@@ -601,6 +651,10 @@ class CubeWorkerThread(QThread):
             v_nuc = np.sum(at_charges / dists, axis=1)
             
             v_tot_flat = v_elec + v_nuc
+            # === Exit Point 4 ===
+            if self._abort or self.isInterruptionRequested():
+                print("CubeWorker aborted cleanly before transposing data grids.")
+                return
             
             # --- Fix
             # PyVista/lib.cartesian_prod uses Fortran-style ordering (X-Y-Z)
@@ -608,6 +662,10 @@ class CubeWorkerThread(QThread):
             # Cube files require C-order (Z as the fastest-varying index).
             v_3d_final = v_3d.transpose(2, 1, 0) 
             final_data = v_3d_final.flatten(order='C')
+            # === Exit Point 5 ===
+            if self._abort or self.isInterruptionRequested():
+                print("CubeWorker aborted cleanly before writing file to disk.")
+                return
 
             # 4. Write Cube File
             self._write_cube_file(mol, final_data, mins, spacing_bohr)
@@ -640,3 +698,345 @@ class CubeWorkerThread(QThread):
             for i in range(0, len(data), 6):
                 line_vals = data[i:i+6]
                 f.write(" ".join(f"{v:13.5E}" for v in line_vals) + "\n")
+
+##### FREQ Animation ########
+class FreqStepDialog(QDialog):
+    def __init__(self, n_steps=100, parent=None):  # Pass integer default
+        super().__init__(parent)
+        self.setWindowTitle("Vibrational Animation Setup")
+        self.setMinimumWidth(250)
+        layout = QVBoxLayout(self)
+
+        layout.addWidget(QLabel("Select Mode for Vib Animation Export:"))
+
+        self.combo = QComboBox(self)
+        modes = ['Blender', 'POVRay', 'mp4']
+        self.combo.addItems(modes)
+        layout.addWidget(self.combo)
+
+        layout.addWidget(QLabel("Enter Animation Steps per Period:"))
+
+        # FIX: Using QSpinBox instead of QLineEdit ensures the user can ONLY enter integers!
+        self.spin_box = QSpinBox(self)
+        self.spin_box.setRange(10, 1000)
+        self.spin_box.setSingleStep(10)
+        self.spin_box.setValue(int(n_steps))
+        layout.addWidget(self.spin_box)
+        
+        # OK and Cancel Buttons
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+        
+    def get_data(self):
+        # FIX: Returns the clean integer directly without lowercase/uppercase string method issues!
+        return self.combo.currentText().strip(), self.spin_box.value()
+
+## BLD-OneFile
+def draw_mol_bld(atom_points, atom_types):
+    all_parts = []
+    # create PolyData-Object from all points
+    atoms_poly = pv.PolyData(atom_points)
+    # add atom-tpye as scalar for coloring
+    atoms_poly.point_data["colors"] = atom_types
+    #sphere as template
+    #sphere_source = pv.Sphere(radius=0.3, theta_resolution=20, phi_resolution=20)
+    # color mapping:
+    # glyph object contains original atom IDs, Lookup Table (LUT) can be used
+    # loop over type  
+    u_types = np.unique(atom_types)
+    for atom_type in u_types:
+        color = cpk_colors[atom_type]
+        mask = atom_types == atom_type
+        if np.any(mask):
+            sub_atoms = atoms_poly.extract_points(mask)
+            r=get_radius_by_group(atom_type)
+            sphere_source = pv.Sphere(radius=r, theta_resolution=20, phi_resolution=20)   
+            glyphs = sub_atoms.glyph(geom=sphere_source, scale=False, orient=False)
+            
+            rgb = (np.array(pv.Color(color).float_rgb) * 255).astype(np.uint8)
+            colors_array = np.tile(rgb, (glyphs.n_points, 1))
+            glyphs.point_data["RGB"] = colors_array
+            all_parts.append(glyphs)
+    
+    # --- Bonds as single net
+    lines = []
+    for i in range(len(atom_points)):
+        type_i = int(atom_types[i])
+        rad_i = cov_radii.get(type_i, default_radius)
+        for j in range(i + 1, len(atom_points)):
+            type_j = int(atom_types[j])
+            rad_j = cov_radii.get(type_j, default_radius) 
+            dist = np.linalg.norm(atom_points[i] - atom_points[j])
+            bd_threshold = rad_i + rad_j + 0.6
+            if 0.6 < dist < bd_threshold:
+                # only indices of linked points are saved
+                lines.append([2, i, j]) # 2: line conects two points      
+    tubes = None
+    if lines:
+        # Create PolyData-Object for lines
+        bonds_poly = pv.PolyData(atom_points)
+        bonds_poly.lines = np.hstack(lines)
+        # convert lines into tubes
+        tubes = bonds_poly.tube(radius=0.06)
+        # bond color
+        bond_rgb = (np.array(pv.Color("lightgray").float_rgb) * 255).astype(np.uint8)
+        tubes.point_data["RGB"] = np.tile(bond_rgb, (tubes.n_points, 1))
+        all_parts.append(tubes)
+    # merge all meshes
+    if not all_parts:
+        return None 
+    combined = all_parts[0].merge(all_parts[1:])
+    return combined
+
+class OneFileExportWorker(QThread):
+    finished = Signal(str) # finish send 'script_name'
+    error = Signal(str) # error send e
+
+    def __init__(self, atom_points, atom_types, filename, name, script_name):
+        super().__init__()
+        self.atom_points = atom_points
+        self.atom_types = atom_types
+        self.filename = filename
+        self.name = name
+        self.script_name = script_name
+        
+        # FIX: Explicitly initialize the internal abort flag
+        self._abort = False
+
+    def abort(self):
+        """Sets the flag to signal an early exit strategy."""
+        self._abort = True
+
+    def run(self):
+        pl = None
+        try:
+            # We configure the off-screen plotter context safely inside the run thread
+            pl = pv.Plotter(off_screen=True)
+            length = len(self.atom_points)
+            
+            for i in range(length):
+                # === THE LIFESAVING LOOP CHECK ===
+                # We check both our custom abort flag AND the native Qt interruption trigger.
+                # If either is active, we stop immediately!
+                if self._abort or self.isInterruptionRequested():
+                    print(f"Worker thread received abort signal at frame {i}. Exiting cleanly.")
+                    # Clean up the graphics context before leaving to prevent VTK memory deadlocks
+                    pl.close()
+                    return  # Stop the thread execution right here without emitting 'finished'
+                    
+                pts = np.array(self.atom_points[i])
+                types = self.atom_types[i]
+                
+                # Heavy geometry operation
+                mesh = draw_mol_bld(pts, types)
+                
+                # Generate a unique name for the Blender script
+                pl.add_mesh(mesh, name=f"{self.name}_{i:03d}", scalars="RGB", rgb=True)
+                
+            # Only export and finish if the loop successfully completed all frames
+            pl.export_gltf(self.filename)
+            pl.close()
+            self.finished.emit(f'{self.script_name}')
+            
+        except Exception as e:
+            # Safe cleanup guard if a regular crash happens during mesh drawing
+            if pl is not None:
+                try:
+                    pl.close()
+                except:
+                    pass
+            self.error.emit(str(e))
+
+def generate_blender_script_one(script_name, ver_no='2.x'):
+
+    blender_script = f"""# created with OrbVista {ver_no} (C) 2026 by Dr. Tobias Schulz
+# ==============================================================================
+# USER GUIDE for OrbVista Blender Animation
+# ==============================================================================
+# A) Run This Script in Blender
+# 1. GLOBAL VISUAL CONTROL: 
+#    This script links all imported meshes to "MASTER" materials in your template.
+#    Edit these materials in the 'Material Properties' tab to update ALL frames:
+#    - 'MASTER_Molecule'  -> Controls atoms and bonds (mol_***)
+#
+# 2. RETAINING COLORS (CPK):
+#    'MASTER_Molecule' use 'Vertex Colors' (Color Attributes).
+#    In the Shader Editor, ensure a 'Color Attribute' node is connected to the 
+#    'Base Color' and 'Emission Color' of the Principled BSDF.
+#
+# 3. POSITIONING:
+#    Select the 'TRAJECTORY_CONTROL' (Empty) to move, rotate, or scale the 
+#    entire animation sequence simultaneously over your scene.
+# ==============================================================================
+ 
+import bpy, re, os
+
+# --- Helper: Natural Sort ---
+def natural_key(text):
+    return [int(c) if c.isdigit() else c.lower() for c in re.split('(\\\\d+)', text)]
+
+# 1. Protection & Controller Setup
+protected_keywords = ["Camera", "Plane", "Cylinder", "Sun", "World", "TRAJECTORY_CONTROL", "MASTER", "DUMMY"]
+
+if "TRAJECTORY_CONTROL" not in bpy.data.objects:
+    cntrl = bpy.data.objects.new("TRAJECTORY_CONTROL", None)
+    bpy.context.collection.objects.link(cntrl)
+    cntrl.empty_display_type = 'ARROWS'
+else:
+    cntrl = bpy.data.objects["TRAJECTORY_CONTROL"]
+
+# 2. THE DUMMY KILLER: Hide all template dummies from the start
+for obj in bpy.data.objects:
+    if "DUMMY" in obj.name.upper():
+        obj.scale = (0, 0, 0)
+        obj.hide_render = True
+
+# 3. Collect and Sort all imported Meshes
+all_meshes = [o for o in bpy.data.objects if o.type == 'MESH' and not any(p.upper() in o.name.upper() for p in protected_keywords)]
+all_meshes.sort(key=lambda o: natural_key(o.name))
+
+# 4. Master Material Link & Animation
+master_mat = bpy.data.materials.get("MASTER_Molecule")
+
+for i, obj in enumerate(all_meshes):
+    target_frame = i + 1 
+    
+    # Parenting & Transform-Fix
+    obj.parent = cntrl
+    obj.matrix_parent_inverse = cntrl.matrix_world.inverted()
+    
+    if master_mat:
+        obj.data.materials.clear()
+        obj.data.materials.append(master_mat)
+
+    # --- Animation (Visibility via Scale) ---
+    obj.scale = (0, 0, 0)
+    obj.keyframe_insert(data_path="scale", frame=target_frame - 1)
+    
+    # Show Geometry
+    obj.scale = (1, 1, 1) if len(obj.data.vertices) > 0 else (0, 0, 0)
+    obj.keyframe_insert(data_path="scale", frame=target_frame)
+    
+    obj.scale = (0, 0, 0)
+    obj.keyframe_insert(data_path="scale", frame=target_frame + 1)
+    
+    # Constant interpolation
+    if obj.animation_data and obj.animation_data.action:
+        act = obj.animation_data.action
+        if hasattr(act, "fcurves"):
+            for fc in act.fcurves:
+                for kp in fc.keyframe_points:
+                    kp.interpolation = 'CONSTANT'
+
+# 5. Scene Finalize
+if all_meshes:
+    bpy.context.scene.frame_end = len(all_meshes)
+    bpy.context.scene.frame_set(1)
+    print(f"One-File Sync complete: {{len(all_meshes)}} Frames ready. Dummies hidden.")
+"""
+    with open(script_name, "w") as f:
+        f.write(blender_script)
+
+## POVRay
+
+def freq_export_pov_header(length, filename="test.inc", object_name="name", ver_no='2.x'):
+    short_filename = os.path.basename(filename)
+    with open(filename, 'w') as f:
+        f.write(f"""\
+// created with OrbVista {ver_no} (C)2026 Dr. Tobias Schulz
+// IRC Trajectory as Array of Molecules
+// #include "{short_filename}" into povray
+// ---- use "object{{{object_name}[i]}}" in code
+//declare molecule object array
+#declare {object_name} = array[{length+1}];
+//
+// ---- Atom and Bond Section
+//transparency
+#declare trans_bd = 0;
+#declare trans_atom = 0;
+//atom radius
+#declare atom_rad_h = 0.24;
+#declare atom_rad_2 = 0.35;
+#declare atom_rad_3 = 0.42;
+#declare atom_rad_def = 0.5;
+#declare bond_rad = 0.08;
+// predefined finishes:
+#declare Fin_Glassy   = finish {{ phong 0.9 specular 0.8 reflection 0.1 roughness 0.001 }}
+#declare Fin_Metallic = finish {{ phong 0.5 metallic 0.7 brilliance 2.0 diffuse 0.3 }}
+#declare Fin_Matte    = finish {{ phong 0.0 ambient 0.1 diffuse 0.8 }}
+// Define Bond Finishes
+#declare Fin_Bd_Std = finish {{ phong 0.2 ambient 0.2 }}
+// Select bond Finish
+#declare BdFinish = Fin_Bd_Std;
+// Definde Atom finishes
+#declare Fin_Atom_Std = finish {{ phong 0.6 specular 0.4 ambient 0.2 }}
+// select Atom Finish
+#declare AtomFinish = Fin_Atom_Std;
+///////////////////////////////////
+        """) 
+
+def freq_export_pov_mol(points, atom_types,filename="test.inc", object_name="name", idx=0):
+    #AtomsGroup
+    with open(filename, 'a') as f:
+        f.write(f"//Begin of Section {idx}  \n")
+        f.write(f"#declare AtomsGroup_{idx} = union {{\n")
+        for i, pos in enumerate(points):
+            val = int(atom_types[i])
+            # get colors from Color Dictionary
+            color_name = cpk_colors.get(val, "magenta")
+            # Conversion of Names to RGB for POV-Ray 
+            rgb = {"white": "<1,1,1>", "gray": "<.3,.3,.3>", "blue": "<0,0,1>", 
+                "red": "<1,0,0>", "orange": "<1, 0.55, 0>", "yellow": "<1,1,0>", 
+                "brown": "<1,0.65,0>", "darkred": "<0.5,0,0>", "green": "<0, 0.82,0>"}.get(color_name, "<1,0,1>")
+
+            atomic_num = int(atom_types[i])
+            match atomic_num:
+                case 1: # Hydrogen
+                    rad_var = "atom_rad_h"
+                case _ if 3 <= atomic_num <= 10: # 2nd period (He-Ne)
+                    rad_var = "atom_rad_2"
+                case _ if 11 <= atomic_num <= 18: # 3rd period (Na-Ar)
+                    rad_var = "atom_rad_3"
+                case _: # every other element
+                    rad_var = "atom_rad_def"
+
+            f.write(f"  sphere {{ <{pos[0]:.4f}, {pos[1]:.4f}, {pos[2]:.4f}>, {rad_var}\n")
+            f.write(f"    pigment {{ color rgb {rgb} filter trans_atom }}\n")
+            f.write("    finish { AtomFinish }\n")
+            f.write("  }\n")
+        f.write("}\n")
+    #BondsGroup
+    with open(filename, 'a') as f:
+        f.write(f"#declare BondsGroup_{idx} = union {{\n")
+        for i in range(len(points)):
+            type_i = int(atom_types[i])
+            rad_i = cov_radii.get(type_i, default_radius)
+            for j in range(i + 1, len(points)):
+                type_j = int(atom_types[j])
+                rad_j = cov_radii.get(type_j, default_radius) 
+                bd_threshold = rad_i + rad_j + 0.6
+                dist = np.linalg.norm(points[i] - points[j])
+                # Threshold for Bonds in Angstrom
+                if 0.6 < dist < bd_threshold:
+                    p1 = points[i]
+                    p2 = points[j]
+                    f.write(f"  cylinder {{ <{p1[0]:.4f}, {p1[1]:.4f}, {p1[2]:.4f}>, "
+                            f"<{p2[0]:.4f}, {p2[1]:.4f}, {p2[2]:.4f}>, bond_rad\n")
+                    f.write("    pigment { color rgb <0.7, 0.7, 0.7> filter trans_bd }\n")
+                    f.write("    finish { BdFinish }\n")
+                    f.write("  }\n")
+        f.write("}\n")
+# combine all objects
+    with open(filename, 'a') as f:
+        f.write(f"""\
+// Combine Atoms, Bonds and Mesh 
+#declare {object_name}[{idx}] = union {{
+    object {{AtomsGroup_{idx}}}
+    object {{BondsGroup_{idx}}}
+}}
+// End of Section {idx}
+        """)
+
+

@@ -1,0 +1,419 @@
+/* ************************/
+/* Basic Layout Reset */
+/**************************/
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body { 
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+    background-color: #f4eff7e7;
+    color: #09042c;  /* global text color */
+}
+
+/* Global Header at the very top */
+.global-header {
+    height: 60px;
+    background-color: #1a252f; 
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    padding: 0 20px;
+    border-bottom: 1px solid #111a22;
+    flex-shrink: 0;
+}
+
+.app-title {
+    font-size: 1.2rem;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+}
+
+.app-logo {
+    height: 36px;
+    width: 36px;
+    margin-right: 14px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 2px solid #34495e; 
+    box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+}
+
+/* Main Application Layout Container */
+.app-layout {
+    display: flex;
+    flex-grow: 1;
+    height: calc(100vh - 60px);
+}
+/**************************/
+/* Left: Vertical Sidebar Container */
+/**************************/
+.sidebar {
+    width: 220px;
+    background-color: #19135BED;
+    color: #ecf0f1;
+    display: flex;
+    flex-direction: column; /* Stacks navigation and legal section vertically */
+    justify-content: space-between; /* Pushes the legal section to the absolute bottom */
+    height: 100%; /* Fills the entire layout height */
+    flex-shrink: 0;
+    border-right: 1px solid #22313f;
+}
+
+/* Upper Part: Scrollable Navigation Links */
+.sidebar-scroll-area {
+    display: flex;
+    flex-direction: column;
+    flex-grow: 1;
+    padding: 20px 0;
+    overflow-y: auto; /* Allows scrolling only inside the navigation links if they grow too long */
+}
+
+/* Lower Part: Fixed Legal Section (Always visible at the bottom) */
+.sidebar-legal-area {
+    padding: 15px 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.1); /* Subtle separator line */
+    background-color: rgba(0, 0, 0, 0.15); /* Slightly darker background for distinction */
+    
+    /* FIXED: Force the legal links to stack vertically under each company */
+    display: flex;
+    flex-direction: column;
+}
+
+
+.sidebar-title {
+    padding: 0 20px 15px 20px;
+    font-size: 0.85rem;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: #7f8c8d;
+    font-weight: bold;
+}
+
+.sidebar a {
+    padding: 12px 20px;
+    color: #bdc3c7;
+    text-decoration: none;
+    transition: all 0.2s ease;
+    font-size: 0.95rem;
+}
+
+.sidebar a:hover {
+    background-color: #34495e;
+    color: #fff;
+    padding-left: 25px;
+}
+
+.sidebar a.active {
+    background-color: #3498db;
+    color: #fff;
+    font-weight: bold;
+    border-left: 4px solid #fff;
+}
+/* Styling für den Klick-Header der Kategorie */
+.menu-category {
+    padding: 12px 20px;
+    color: #ecf0f1;
+    cursor: pointer;
+    font-size: 0.95rem;
+    font-weight: 500;
+    user-select: none; /* Verhindert Textmarkierung beim Doppelklick */
+    transition: background 0.2s;
+}
+
+.menu-category:hover {
+    background-color: #34495e;
+}
+
+/* Das eigentliche Untermenü-Behältnis */
+.submenu {
+    display: flex;
+    flex-direction: column;
+    background-color: rgba(0, 0, 0, 0.15); /* Leicht dunkler abgesetzt */
+    padding-left: 15px; /* Rückt alle Unterlinks elegant nach rechts ein */
+}
+
+/* Anpassung für Links innerhalb des Untermenüs */
+.submenu a {
+    padding: 10px 20px;
+    font-size: 0.9rem;
+    border-left: 2px solid transparent;
+}
+
+.submenu a.active {
+    border-left: 4px solid #3498db;
+    background-color: rgba(52, 152, 219, 0.2) !important;
+}
+
+/* Right: Main Content Area */
+.main-content {
+    flex-grow: 1;
+    padding: 40px;
+    overflow-y: auto;
+}
+
+h1 {
+    margin-bottom: 24px;
+    color: #2c3e50;
+    font-size: 2rem;
+    border-bottom: 2px solid #ecf0f1;
+    padding-bottom: 10px;
+}
+
+.running-text {
+    font-size: 0.80rem;
+    line-height: 1.6;
+    margin-bottom: 20px;
+    max-width: 750px;
+    text-align: justify;
+    hyphens: auto;
+    /* CRUCIAL: This line forces HTML to respect the line breaks (Enters) from your text file */
+    white-space: pre-line; 
+}
+
+.responsive-img {
+    max-width: 100%;
+    max-height: 400px;
+    object-fit: contain;
+    display: block;
+    margin: 25px 0;
+    border-radius: 6px;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.05);
+}
+
+.responsive-video {
+    width: 100%;
+    max-width: 480px;
+    height: auto;
+    display: block;
+    margin: 25px 0;
+    border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+}
+/**************************/
+/* Container for the whole script block */
+/**************************/
+.script-container {
+    background-color: #eae8f8; /*  */
+    border-radius: 8px;
+    margin: 25px 0;
+    overflow: hidden;
+    max-width: 750px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+}
+
+/* Header bar above the code */
+.script-header {
+    background-color: #2d2d2d;
+    padding: 10px 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid #3c3c3c;
+}
+
+.script-title {
+    color: #d4d4d4;
+    font-size: 0.9rem;
+    font-family: 'Segoe UI', sans-serif;
+    font-weight: 500;
+}
+
+/* The Download Button */
+.script-download-btn {
+    background-color: #3498db;
+    color: #ffffff !important;
+    text-decoration: none;
+    padding: 6px 12px;
+    font-size: 0.8rem;
+    border-radius: 4px;
+    font-weight: bold;
+    transition: background-color 0.2s;
+}
+
+.script-download-btn:hover {
+    background-color: #2980b9;
+}
+
+/* The scrollable code viewport */
+.script-box {
+    display: block;
+    padding: 16px;
+    color: #071630; /* text color */
+    font-family: 'Consolas', 'Courier New', Courier, monospace; /* Clean coding font */
+    font-size: 0.95rem;
+    line-height: 1.5;
+    
+    max-height: 350px;       /* Limits the box height so long code doesn't stretch the page */
+    overflow-y: auto;        /* Enables vertical scrolling automatically */
+    overflow-x: auto;        /* Enables horizontal scrolling for long code lines */
+    
+    white-space: pre;        /* Crucial: Keeps your Python indentations and formatting intact */
+    text-align: left;        /* Overrides any global text justification */
+}
+/**************************/
+/* Container for the whole code block */
+/**************************/
+.code-container {
+    background-color: #a0a7e7; /* background */
+    border-radius: 8px;
+    margin: 25px 0;
+    overflow: hidden;
+    max-width: 750px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+}
+
+/* Header bar above the code */
+.code-header {
+    background-color: #2d3134;
+    padding: 10px 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid #3c4246;
+}
+
+.code-title {
+    color: #d4d4d4;
+    font-size: 0.9rem;
+    font-family: 'Segoe UI', sans-serif;
+    font-weight: 500;
+}
+
+/* The Download Button */
+.code-download-btn {
+    background-color: #3498db;
+    color: #ffffff !important;
+    text-decoration: none;
+    padding: 6px 12px;
+    font-size: 0.8rem;
+    border-radius: 4px;
+    font-weight: bold;
+    transition: background-color 0.2s;
+}
+
+.code-download-btn:hover {
+    background-color: #2980b9;
+}
+
+/* The scrollable code viewport applied directly to the pre element */
+pre.code-box {
+    max-height: 350px;       /* Limits the box height so long code doesn't stretch the page */
+    overflow-y: auto !important; /* Enables vertical scrolling automatically */
+    overflow-x: auto !important; /* Enables horizontal scrolling for long code lines */
+    margin: 0 !important;    /* Resets Prism's default spacing */
+    background: transparent !important; /* Uses the container's solid background */
+    border-radius: 0 !important;
+}
+
+/* Ensures the typography is crisp and uses dedicated developer fonts */
+pre.code-box code {
+    font-family: 'Consolas', 'Courier New', Courier, monospace !important;
+    font-size: 0.75rem !important;
+    text-align: left !important;
+}
+/**************************/
+/* Styling for adaptive, auto-sizing inline molecules */
+/**************************/
+.inline-molecule {
+    display: inline-block;
+    vertical-align: middle;   /* Perfectly aligns the molecule with the text baseline */
+    margin: 0 6px;            /* Spacing so text doesn't stick to the outer bonds */
+    background-color: #d7e0f5;
+    border: 1px solid #e1e4e6;
+    border-radius: 4px;
+    
+    /* DYNAMIC SIZING CORES */
+    height: 48px;             /* Fixed elegant height within text rows */
+    width: auto;              /* Allows the width to scale dynamically with the content */
+    max-width: 180px;         /* Safeguard: prevents extremely long chains from breaking the row layout */
+    
+    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+}
+/* Styling for the inline reaction arrow between molecules */
+.reaction-arrow {
+    display: inline-block;
+    vertical-align: middle;
+    margin: 0 8px;          /* Clean spacing left and right of the arrow */
+    font-size: 1.2rem;
+    color: #010b11;         /* Matches the signature OrbVista blue theme */
+    font-weight: bold;
+    user-select: none;
+}
+/* Styling for the inline reaction plus operator between molecules */
+.reaction-operator {
+    display: inline-block;
+    vertical-align: middle;
+    margin: 0 6px;
+    font-size: 1.2rem;
+    color: #010b11; /* Same signature active blue as your theme links */
+    font-weight: bold;
+    user-select: none;
+}
+/**************************/
+/* Container for responsive, scrollable scientific tables */
+/**************************/
+.table-container {
+    max-width: 100%;
+    overflow-x: auto; /* Displays a horizontal scrollbar if the table exceeds window width */
+    margin: 25px 0;
+    border-radius: 6px;
+    border: 1px solid #e1e4e6;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.03);
+    /* FIXED: Shrinks the outer border container to the actual table width, 
+       but centers it or keeps it nicely aligned */
+    display: inline-block; 
+}
+
+.science-table {
+    /* FIXED: Removed width: 100% so columns only take the space they naturally need */
+    width: auto; 
+    min-width: 320px; /* Optional: Sets a beautiful minimum width so tiny tables don't look squeezed */
+    
+    border-collapse: collapse;
+    font-size: 0.75rem;
+    text-align: left;
+    background-color: #ffffff;
+}
+
+/* Typography for the scientific table caption header */
+.tab-caption {
+    font-family: 'Segoe UI', -apple-system, sans-serif;
+    font-size: 0.85rem;
+    font-weight: 600;      /* Slightly bold to catch the eye */
+    color: #e3e7eb;        /* Elegant dark slate gray text */
+    background-color: #1e61a4; /* Matches the table header background */
+    padding: 10px 15px;    /* Sits cleanly aligned within the container border */
+    border-bottom: 1px solid #e1e4e6;
+    text-align: left;
+    line-height: 1.4;
+}
+
+/* Elegant Table Headers */
+.science-table th {
+    background-color: #f8f9fa;
+    color: #2c3e50;
+    font-weight: 600;
+    padding: 12px 15px;
+    border-bottom: 2px solid #e1e4e6;
+    user-select: none;
+}
+
+/* Table Cells */
+.science-table td {
+    padding: 10px 15px;
+    border-bottom: 1px solid #f1f3f5;
+    color: #4a5568;
+}
+
+/* Hover effect to highlight rows dynamically */
+.science-table tbody tr:hover {
+    background-color: #f8fafc;
+}
+
+/* Clean border reset for the final row */
+.science-table tbody tr:last-child td {
+    border-bottom: none;
+}

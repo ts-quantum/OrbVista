@@ -1,6 +1,8 @@
 import numpy as np
 import pyvista as pv
 from scipy.interpolate import Rbf #### check!!!
+from scipy.spatial import cKDTree
+from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QComboBox, QDialogButtonBox
 
 #### NICS INPUT GENERATOR
 def cuboid(real_points, padding):
@@ -42,48 +44,27 @@ def cuboid(real_points, padding):
     transform_matrix[:3, 3] = box_center     # Translation to the box center
     return a, b, c, transform_matrix, eigenvectors, box_center
 
-def generate_radial_nics_points(center, normal, max_radius=3.0, rings=5, points_per_ring=12):
-    """
-    Generates a circular point grid in space, aligned with the ring plane
-    defined by the center and normal vector.
-    """
-
-    # 1. Create two perpendicular vectors within the plane
-    # Choose an arbitrary vector that is not parallel to the normal
-    random_vec = np.array([1.0, 0.0, 0.0]) if abs(normal[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
-    # The cross product provides the first tangent vector in the plane
-    u = np.cross(normal, random_vec)
-    u /= np.linalg.norm(u)
-    # Create the second perpendicular vector in the plane
-    v = np.cross(normal, u)
-
-    radial_points = []
-
-    # 2. The center itself is the first point
-    radial_points.append(center)
-
-    # 3. Iterate over the rings with increasing radius
-    for r_idx in range(1, rings + 1):
-        # Distribute the radii evenly from near zero to max_radius
-        radius = (r_idx / rings) * max_radius
-
-        # Distribute points around this ring (angles from 0 to 2*pi)
-        for p_idx in range(points_per_ring):
-            angle = (p_idx / points_per_ring) * 2 * np.pi
-
-            # Punkt in der lokalen Ebene berechnen
-            local_point = center + radius * np.cos(angle) * u + radius * np.sin(angle) * v
-            radial_points.append(local_point)
-
-    return np.array(radial_points)
-
-def draw_nics_shell_geometry(real_points, res=40, padding=1.5):
+def draw_nics_shell_geometry(real_points, N=40, padding=1.5):
     """
     Calculates the oriented bounding box (OBB) along the principal inertia axes,
     the principal axes, and the ellipsoid.
     """
     a, b, c, transform_matrix, _, _ = cuboid(real_points, padding)
 
+    # === THE DEFINITIVE PYVISTA ELLIPSOID CONVERSION =========================
+    # Verified Formula from hardware data: Bq = res^2 - 3*res + 4
+    # Solving for res via pq-formula yields the perfect inverse:
+    # res = (3 + sqrt(4 * N - 7)) / 2
+    # =================================================================
+    if N > 4:
+        # Mathematisch exakte Auflösung berechnen und kaufmännisch runden
+        res = int(np.round((3.0 + np.sqrt(4.0 * N - 7.0)) / 2.0))
+    else:
+        res = 3  # Absolutes Minimum für das Mesh
+        
+    # Sicherheitsgrenze nach unten (unter 2 stürzt PyVista ab)
+    res = max(2, res)
+    
     # =====================================================================
     # COMPONENT 1: The transparent, correctly rotated PyVista ellipsoid
     # =====================================================================
@@ -155,6 +136,126 @@ def gen_bounding_plane(coords, n_x, n_y):
 
     return preview_plane_mesh
 
+def generate_iso_surface_nics_points(iso_mesh, n_points=150):
+        """
+        Projects homogeneous Fibonacci sphere vectors onto the computed real 
+        electron density iso-surface to find the exact XYZ coordinates for Bq atoms.
+        """
+
+        # 2. Calculate the center of the molecule as the ray origin
+        # We use the center of mass/bounds of the iso-surface mesh
+        center = np.array(iso_mesh.center)
+
+        # 3. Generate perfectly uniform direction vectors using a Fibonacci Sphere algorithm
+        # This prevents any clustering effects at the molecular poles
+        vectors = []
+        phi = np.pi * (np.sqrt(5.0) - 1.0)  # Golden angle in radians
+
+        for i in range(n_points):
+            y = 1.0 - (i / float(n_points - 1)) * 2.0  # y goes from 1 to -1
+            radius = np.sqrt(1.0 - y * y)              # Radius at y
+
+            theta = phi * i  # Golden angle increment
+
+            x = np.cos(theta) * radius
+            z = np.sin(theta) * radius
+
+            vectors.append([x, y, z])
+            
+        vectors = np.array(vectors)
+
+        # 4. Ray-Tracing: Intersect each vector with the real quantum chemical surface
+        bq_points = []
+        max_distance = 50.0  # Large bounding radius for the ray calculation
+
+        for vec in vectors:
+            # Define a ray starting far outside, passing through the surface to the center
+            stop_point = center + vec * max_distance
+            start_point = center  # Ray shoots from the inside out
+
+            # PyVista's high-performance hardware-accelerated ray tracer
+            intersection_points, _ = iso_mesh.ray_trace(start_point, stop_point)
+
+            if len(intersection_points) > 0:
+                # We take the first intersection point where the ray breaks through the shell
+                bq_points.append(intersection_points[0])
+            else:
+                # Fallback: If a highly irregular surface has a fold, find the nearest vertex
+                # to prevent losing points on very complex structures
+                closest_point_id = iso_mesh.find_closest_point(center + vec * 3.0)
+                bq_points.append(iso_mesh.points[closest_point_id])
+
+        nics_bq_points = np.array(bq_points)
+
+        return nics_bq_points
+
+def generate_radial_nics_points(center, normal, max_radius=3.0, rings=5, points_per_ring=12):
+    """
+    Generates a circular point grid in space, aligned with the ring plane
+    defined by the center and normal vector.
+    """
+
+    # 1. Create two perpendicular vectors within the plane
+    # Choose an arbitrary vector that is not parallel to the normal
+    random_vec = np.array([1.0, 0.0, 0.0]) if abs(normal[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    # The cross product provides the first tangent vector in the plane
+    u = np.cross(normal, random_vec)
+    u /= np.linalg.norm(u)
+    # Create the second perpendicular vector in the plane
+    v = np.cross(normal, u)
+
+    radial_points = []
+
+    # 2. The center itself is the first point
+    radial_points.append(center)
+
+    # 3. Iterate over the rings with increasing radius
+    for r_idx in range(1, rings + 1):
+        # Distribute the radii evenly from near zero to max_radius
+        radius = (r_idx / rings) * max_radius
+
+        # Distribute points around this ring (angles from 0 to 2*pi)
+        for p_idx in range(points_per_ring):
+            angle = (p_idx / points_per_ring) * 2 * np.pi
+
+            # Punkt in der lokalen Ebene berechnen
+            local_point = center + radius * np.cos(angle) * u + radius * np.sin(angle) * v
+            radial_points.append(local_point)
+
+    return np.array(radial_points)
+
+### NICS Plot Dialog
+class NICS_Dialog(QDialog):
+    def __init__(self, parent=None):  # Pass integer default
+        super().__init__(parent)
+        self.setWindowTitle("NICS Plot Setup")
+        self.setMinimumWidth(250)
+        layout = QVBoxLayout(self)
+
+        layout.addWidget(QLabel("Select NICS Surface Type:"))
+
+        self.combo_surf = QComboBox(self)
+        surf = ['plane', 'ellipsoid', 'iso-surface']
+        self.combo_surf.addItems(surf)
+        layout.addWidget(self.combo_surf)
+
+        layout.addWidget(QLabel("Select NICS Plot Type:"))
+
+        self.combo_mode = QComboBox(self)
+        mode = ['isotropic', 'zz']
+        self.combo_mode.addItems(mode)
+        layout.addWidget(self.combo_mode)
+        
+        # OK and Cancel Buttons
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+        
+    def get_data(self):
+        # FIX: Returns the clean integer directly without lowercase/uppercase string method issues!
+        return self.combo_surf.currentText().strip(), self.combo_mode.currentText().strip()
+
 #### NICS Plot
 def get_normal_for_point(i, global_control_pts):
     """
@@ -197,6 +298,130 @@ def get_ellipsoid_normal_for_point(i, nics_points, center, halbachsen):
         return np.array([0.0, 0.0, 1.0])
         
     return n_i / norm
+
+def reconstruct_rbf_surface(nics_points, grid_resolution=40):
+    """
+    Reconstructs a perfectly smooth, organic surface from scattered NICS points
+    using a 3D Radial Basis Function (RBF) distance field.
+    """
+    # 1. Determine the geometric center of the point cloud
+    center = nics_points.mean(axis=0)
+    
+    # 2. Prepare the RBF training data
+    # Surface points get a value of 0.0
+    x_train = list(nics_points[:, 0])
+    y_train = list(nics_points[:, 1])
+    z_train = list(nics_points[:, 2])
+    d_train = list(np.zeros(len(nics_points)))
+    
+    # Inside anchor: Add the center point with a value of -1.0
+    x_train.append(center[0])
+    y_train.append(center[1])
+    z_train.append(center[2])
+    d_train.append(-1.0)
+    
+    # 3. Initialize the 3D RBF Interpolator
+    # 'thin_plate' or 'linear' often work best for smooth physical boundaries
+    #print("Training 3D RBF Distance Field...")
+    rbf_3d = Rbf(
+        x_train, y_train, z_train, d_train,
+        function='thin_plate',
+        smooth=1e-3
+    )
+    
+    # 4. Create a clean, uniform 3D bounding box (ImageData) around the points
+    mins = nics_points.min(axis=0) - 1.5  # Add a safe margin of 1.5 Angstrom
+    maxs = nics_points.max(axis=0) + 1.5
+    
+    grid_x = np.linspace(mins[0], maxs[0], grid_resolution)
+    grid_y = np.linspace(mins[1], maxs[1], grid_resolution)
+    grid_z = np.linspace(mins[2], maxs[2], grid_resolution)
+    
+    # Create evaluation meshgrid
+    X, Y, Z = np.meshgrid(grid_x, grid_y, grid_z, indexing='ij')
+    
+    # 5. Evaluate the RBF function on the entire 3D grid space
+    #print("Evaluating RBF field on uniform grid...")
+    flat_X = X.ravel()
+    flat_Y = Y.ravel()
+    flat_Z = Z.ravel()
+    
+    interpolated_field = rbf_3d(flat_X, flat_Y, flat_Z)
+    
+    # 6. Build the PyVista ImageData context
+    # PyVista loves C-order/Fortran conversions for uniform grids
+    grid = pv.ImageData()
+    grid.dimensions = (grid_resolution, grid_resolution, grid_resolution)
+    grid.spacing = (
+        (maxs[0] - mins[0]) / (grid_resolution - 1),
+        (maxs[1] - mins[1]) / (grid_resolution - 1),
+        (maxs[2] - mins[2]) / (grid_resolution - 1)
+    )
+    grid.origin = mins
+    grid.point_data["distance_field"] = interpolated_field.reshape(X.shape, order='F').ravel(order='C')
+    
+    # 7. Extract the isosurface precisely at 0.0 (where our Bq points live!)
+    smooth_surface = grid.contour([0.0], scalars="distance_field")
+    
+    return smooth_surface
+
+def reconstruct_deformed_ellipsoid(nics_points, u_res=30, v_res=30):
+    """
+    Constructs a parametric ellipsoid and organically deforms its vertices
+    to precisely morph into the shape of the scattered NICS points cloud.
+    """
+    # 1. Base Ellipsoid Definition (Your existing code)
+    center = nics_points.mean(axis=0)
+    a = np.abs(nics_points[:, 0] - center[0]).max()
+    b = np.abs(nics_points[:, 1] - center[1]).max()
+    c = np.abs(nics_points[:, 2] - center[2]).max()
+
+    ellipsoid = pv.ParametricEllipsoid(
+        xradius=a, yradius=b, zradius=c,
+        center=center,
+        u_res=u_res, v_res=v_res
+    )
+    
+    # 2. Extract vertices for manipulation
+    ellipsoid_pts = np.array(ellipsoid.points)
+    
+    # 3. Use an ultra-fast cKDTree to map spatial distances
+    # This allows us to pull or push the ellipsoid shell towards the nearest real Bq point!
+    tree = cKDTree(nics_points)
+    
+    # Find the single closest real Bq point for each high-res ellipsoid vertex
+    distances, indices = tree.query(ellipsoid_pts)
+    closest_bq_pts = nics_points[indices]
+    
+    # 4. Deform the mesh vertices smoothly
+    # We calculate the vector from the molecule center to the ellipsoid vertex
+    radial_vectors = ellipsoid_pts - center
+    radial_lengths = np.linalg.norm(radial_vectors, axis=1, keepdims=True)
+    
+    # Prevent division by zero if a vertex lands exactly on the center
+    radial_lengths[radial_lengths == 0] = 1.0
+    radial_normals = radial_vectors / radial_lengths
+    
+    # Project the nearest true Bq position onto the radial vector 
+    # to find the exact target shell radius at this spatial angle!
+    target_vectors = closest_bq_pts - center
+    target_radii = np.einsum('ij,ij->i', target_vectors, radial_normals)
+    
+    # Apply a gentle Gaussian distance blend (soft morphing) to keep it perfectly smooth
+    # and prevent jagged spikes if points are scattered unevenly.
+    blend_factor = np.exp(-distances**2 / (2 * 0.8**2))
+    
+    # Interpolate the new deformed coordinates
+    deformed_radii = (1.0 - blend_factor) * radial_lengths.flatten() + blend_factor * target_radii
+    deformed_pts = center + radial_normals * deformed_radii[:, None]
+    
+    # 5. Push the modified coordinates back into the PyVista container
+    ellipsoid.points = deformed_pts
+    
+    # 6. Apply final light smoothing to iron out any micro-kinks from the morphing
+    fine_plane = ellipsoid.clean().triangulate().smooth(n_iter=30, relaxation_factor=0.05)
+    
+    return fine_plane
 
 def plot_nics_data(types, points, surface, modus, nics_tensor, nics_data):
     # All atoms loaded in the first step
@@ -259,12 +484,23 @@ def plot_nics_data(types, points, surface, modus, nics_tensor, nics_data):
             u_res=100, v_res=100
         )
 
-    # --- VISUALISIERUNG ---
+    elif surface == 'iso-surface': 
+        fine_plane = reconstruct_rbf_surface(nics_points, grid_resolution=30)
+
+    # --- VISUALIZATION ---
     if modus == 'zz':
         # Use the vector projection parser
         scalar_title = "NICS_zz (ppm)"
         # Calculate values individually for each point during plotting
         nics_data = []
+        visual_objects = []
+
+         # Pre-compute structural surface normals if we are mapping onto the real reconstructed shell
+        if surface == 'iso-surface':
+            # This extracts the exact physical orthogonal vector for every vertex point!
+            mesh_with_normals = fine_plane.compute_normals(cell_normals=False, point_normals=True)
+            surface_normals = mesh_with_normals.point_data["Normals"]
+
         for i, tensor in enumerate(nics_tensor):
             # n_i is the normal vector specific to point i.
             # It is the same for all points on a flat plane.
@@ -274,9 +510,29 @@ def plot_nics_data(types, points, surface, modus, nics_tensor, nics_data):
                 n_i = get_normal_for_point(i, nics_points) 
             elif surface == 'ellipsoid':
                 n_i = get_ellipsoid_normal_for_point(i,nics_points,center,[a,b,c] )
+            elif surface == 'iso-surface':
+                # === NEW: Use the true geometric surface normal of the reconstructed mesh ===
+                # We find the closest vertex on the high-res mesh to our original Bq point
+                closest_id = fine_plane.find_closest_point(nics_points[i])
+                n_i = -1*surface_normals[closest_id]
+
+            # === Visual Check - plot Normals as arrows ===
+            arrow_mesh = pv.Arrow(
+                start=nics_points[i], 
+                direction=n_i, 
+                scale=0.4, 
+                tip_radius=0.04, 
+                shaft_radius=0.015
+            )
+        
+            # save arrow objects as Tupel
+            visual_objects.append((arrow_mesh, "nics_zz_normal"))
+                
             sigma_zz = np.dot(n_i.T, np.dot(tensor, n_i))
             nics_data.append(-sigma_zz)
+
     elif modus == 'isotropic':
+        visual_objects = []
         # Use the isotropic parser
         scalar_title = "NICS_Isotropic (ppm)"
 
@@ -303,5 +559,5 @@ def plot_nics_data(types, points, surface, modus, nics_tensor, nics_data):
     # 4. Assign the values directly as scalars
     fine_plane[scalar_title] = interpolated_values
 
-    return fine_plane, scalar_title, min(nics_array), max(nics_array)
+    return fine_plane, scalar_title, min(nics_array), max(nics_array), visual_objects
 

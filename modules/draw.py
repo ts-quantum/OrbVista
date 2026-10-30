@@ -321,7 +321,7 @@ def get_radius_by_group(atomic_number):
     return 0.3  # Default value
 
 dummy_type = {-1, -2, -3, -4}  # Include the MOPAC fallback dummy atom type
-def get_bond_list(atom_points, atom_types, skip_dummy=False):
+def get_bond_list(atom_points, atom_types, skip_dummy=False, is_gpaw=False):
     lines = []
     for i in range(len(atom_points)):
         type_i = int(atom_types[i])
@@ -330,7 +330,8 @@ def get_bond_list(atom_points, atom_types, skip_dummy=False):
             type_j = int(atom_types[j])
             rad_j = cov_radii.get(type_j, default_radius) 
             dist = np.linalg.norm(atom_points[i] - atom_points[j])
-            bd_threshold = rad_i + rad_j + 0.6
+            corr = 0 if is_gpaw else 0.6
+            bd_threshold = rad_i + rad_j + corr 
             if 0.6 < dist < bd_threshold and 0 not in {rad_i, rad_j}:
                 if skip_dummy and (type_i in dummy_type or type_j in dummy_type):
                     continue
@@ -340,7 +341,7 @@ def get_bond_list(atom_points, atom_types, skip_dummy=False):
 
 def draw_mol(atom_points, atom_types,  
              highlight_ids_4=[], highlight_ids_3=[], highlight_ids_2=[], highlight_ids=[],
-             show_bq=True, show_atoms=True):
+             show_bq=True, show_atoms=True, is_gpaw=False):
     visual_objects = []
     atoms_poly = pv.PolyData(atom_points)
     
@@ -420,7 +421,7 @@ def draw_mol(atom_points, atom_types,
                 visual_objects.append((glyphs, {"color": color, "specular": 0.5}))
 
     # --- Bonds
-    lines = get_bond_list(atom_points, atom_types, skip_dummy=True)
+    lines = get_bond_list(atom_points, atom_types, skip_dummy=True, is_gpaw=is_gpaw)
 
     tubes = None
     if lines:
@@ -642,11 +643,18 @@ class ESPWorkerThread(QThread):
         self._abort = True
 
     def run(self):
+        # Exit Point 1
+        if self._abort or self.isInterruptionRequested():
+            return
         # Uses fast matrix logic (vectorized).
         # No basis errors occur as operations remain within the same memory space (thread).
         total_esp = calculate_esp_on_surface(self.mol, self.dm, self.surf)
-        if not self._abort:
-            self.finished.emit((total_esp, self.surf))
+
+        # Exit Point 2
+        if self._abort or self.isInterruptionRequested():
+            return
+
+        self.finished.emit((total_esp, self.surf))
 
 def prep_esp_molden(data_obj, iso_val=0.002, nx=50, ny=50, nz=50, padding=4):
     mol = data_obj.mol

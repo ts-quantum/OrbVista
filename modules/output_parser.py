@@ -1019,6 +1019,7 @@ def parse_psi4_output(file_path):
     step_points = []
     step_types = []
 
+    i = 0
     for line in lines:
         stripped = line.strip()
         if not stripped:
@@ -1033,18 +1034,18 @@ def parse_psi4_output(file_path):
             
         if in_energy_block:
             tokens = stripped.split()
-            # Zeile 573 abfangen: "1    -115.63023032   -1.16e+02 ..."
+            # e.g. Line: "1    -115.63023032   -1.16e+02 ..."
             # The first token is the step number, the second is the floating-point energy
             if len(tokens) >= 3 and tokens[0].isdigit() and "." in tokens[1]:
                 try:
                     energies.append(float(tokens[1]))
                 except ValueError:
                     pass
-                in_energy_block = False # Direkt wieder deaktivieren
+                in_energy_block = False # directly deactivate
                 continue
 
         # =====================================================================
-        # 2. Extract geometry blocks (Nur die Symmetrie-orientierten!)
+        # 2. Extract geometry blocks (Robust against API file-endings)
         # =====================================================================
         if "Geometry (in Angstrom)," in line:
             in_coord_block = True
@@ -1053,38 +1054,35 @@ def parse_psi4_output(file_path):
             continue
 
         if in_coord_block:
-            # Divider lines or blank lines mark the end of the atom block
-            if stripped.startswith('---') or "Running in" in line or "Psi4 stopped" in line:
-                if step_points:
-                    trajectory_points.append(step_points)
-                    if not atom_types:
-                        atom_types = step_types
-                in_coord_block = False
-                continue
-                
             tokens = stripped.split()
             
-            # A valid Psi4 atom token (e.g. "C   0.7262423   -0.033182   0.00000")
-            # Ignores header lines such as "Center   X   Y   Z   Mass"
-            if len(tokens) >= 4 and tokens[0] in SYMBOL_TO_Z and "CENTER" not in tokens[0]:
+            # Check if this is a valid Psi4 atom coordinate line
+            # e.g. "N   0.501811280218    -1.321899398670    -0.000065436869    ..."
+            if len(tokens) >= 4 and tokens[0] in SYMBOL_TO_Z and "CENTER" not in tokens[0].upper():
                 sym = tokens[0]
+                # Remove any numerical suffixes from the symbol (e.g. C1 -> C)
                 sym = re.match(r"([A-Z][a-z]?)", sym).group(1) if re.match(r"([A-Z][a-z]?)", sym) else sym
                 z_val = SYMBOL_TO_Z.get(sym, 0)
                 
                 try:
-                    # The coordinates are exactly at indices 1, 2, 3
                     coords = [float(tokens[1]), float(tokens[2]), float(tokens[3])]
                     step_types.append(z_val)
                     step_points.append(coords)
                 except ValueError:
                     pass
-            else:
-                # Second safety net for block termination on blank lines
-                if step_points and not tokens:
-                    trajectory_points.append(step_points)
-                    if not atom_types:
-                        pass
-                    in_coord_block = False
+                continue
+            
+            # === THE SECURED TERMINATION GUARD ===
+            # If the line is NOT a valid atom, but we have already collected points,
+            # we check if we hit a typical divider or the end of the block.
+            # We ignore the headers ('Center', '----') so we don't abort too early!
+            elif step_points and "CENTER" not in stripped.upper() and not stripped.startswith('---'):
+                # We hit a line that marks the official end of the coordinate table
+                trajectory_points.append(step_points)                   
+                if not atom_types:
+                    atom_types = step_types
+                in_coord_block = False
+
     
     # === SYNCHRONIZATION FOR THE RENDER ENGINE ===
     # Since atom_types was previously only a flat list for one step,
@@ -1094,7 +1092,7 @@ def parse_psi4_output(file_path):
         flat_types_array = np.array(atom_types, dtype=int).flatten()
         for _ in range(len(trajectory_points)):
             final_atom_types.append(np.copy(flat_types_array))
-            
+
     # Ensure the points are also stored as NumPy arrays
     final_trajectory_points = [np.array(p, dtype=float) for p in trajectory_points]
 
@@ -1104,6 +1102,15 @@ def parse_psi4_output(file_path):
     if not energies:
         energies = [0.0] * len(final_trajectory_points)
 
+    # === API SYNCHRONIZATION CUT ===
+    # Since Psi4 logs the initial geometry twice (at startup and step 1),
+    # we cleanly slice off the redundant first element from all three arrays
+    # to guarantee a flawless 1:1 match with the optimization steps.
+    if len(final_trajectory_points) > 1:
+        final_atom_types = final_atom_types[1:]
+        final_trajectory_points = final_trajectory_points[1:]
+        energies = energies[1:]
+        
     return final_atom_types, final_trajectory_points, energies
 
 def parse_psi4_frequencies(file_path):
@@ -1213,7 +1220,11 @@ def parse_psi4_frequencies(file_path):
 
             if "Freq" in tokens and "[cm^-1]" in tokens:
                 for val_str in tokens[2:]:
-                    frequencies.append(float(val_str))
+                    if 'i' in val_str: # '123.456i'
+                        clean_val = val_str.strip('i')
+                        frequencies.append(-abs(float(clean_val)))
+                    else:
+                        frequencies.append(float(val_str))
                 continue
 
             if "IR" in tokens and "activ" in tokens:
@@ -1251,6 +1262,149 @@ def parse_psi4_frequencies(file_path):
     final_points = trajectory_points[0] if len(trajectory_points) > 0 else np.zeros((0,3))
 
     return frequencies, modes_dict, intensities, list(atom_types), np.array(final_points, dtype=float), energies
+
+def parse_pyscf_nics(file_path, bq_sym='Ghost:He'):
+    """
+    Parses both the full molecular geometry and the 3x3 GIAO-NMR shielding tensors
+    from the text output of the custom OrbVista-PySCF NICS script.
+    Converts the user-defined bq_sym strictly back to 'Bq' for internal OrbVista compliance.
+    """
+    # Safeguard for SYMBOL_TO_Z map inside the local parser scope
+    SYMBOL_TO_Z = {
+        'H': 1, 'He': 2, 'Li': 3, 'Be': 4, 'B': 5, 'C': 6, 'N': 7, 'O': 8, 'F': 9, 'Ne': 10,
+        'Na': 11, 'Mg': 12, 'Al': 13, 'Si': 14, 'P': 15, 'S': 16, 'Cl': 17, 'Ar': 18, 'K': 19, 'Ca': 20,
+        'Bq': 0
+    }
+    
+    raw_points = []
+    raw_types = []
+    total_energy = 0.0
+    
+    tensor_list = []
+    nics_iso = []
+
+    with open(file_path, 'r') as f:
+        lines = f.readlines()
+
+    num_lines = len(lines)
+    idx = 0
+
+    while idx < num_lines:
+        line = lines[idx]
+        
+        # =====================================================================
+        # 1. PARSE TOTAL ELECTRONIC ENERGY
+        # =====================================================================
+        if "Electronic convergence achieved. Energy:" in line or "Total Energy =" in line:
+            try:
+                total_energy = float(line.split()[-2])
+            except (ValueError, IndexError):
+                pass
+            idx += 1
+
+        # =====================================================================
+        # 2. PARSE MOLECULE GEOMETRY BLOCK
+        # =====================================================================
+        elif "####   Molecule Geometry" in line:
+            idx += 2 # Skip the header borders to reach coordinate lines
+            while idx < num_lines:
+                geo_line = lines[idx].strip()
+                if "####" in geo_line or geo_line == "":
+                    break # End of geometry block
+                
+                tokens = geo_line.split()
+                if len(tokens) >= 4 and not tokens[0].startswith('-') and not tokens[0].isdigit():
+                    sym = tokens[0]
+                    
+                    # === THE CRITICAL BQ SYNCHRONIZER ===
+                    if sym == bq_sym:
+                        sym = 'Bq'
+                    else:
+                        match = re.match(r"([A-Z][a-z]?)", sym)
+                        sym = match.group(1) if match else sym
+                    
+                    z_val = SYMBOL_TO_Z.get(sym, 0)
+                    
+                    try:
+                        coords = [float(tokens[1]), float(tokens[2]), float(tokens[3])]
+                        raw_types.append(z_val)
+                        raw_points.append(coords)
+                    except ValueError:
+                        pass
+                idx += 1
+            idx += 1 # Advance past the geometry end banner safely
+
+        # =====================================================================
+        # 3. PARSE NICS SHIELDING TENSORS AND ISOTROPIC VALUES
+        # =====================================================================
+        # FIX: This block is now perfectly indented at the root level of the while-loop!
+        elif "####   NICS Results" in line:
+            in_nics_section = True
+            
+            # Explicit forward iteration prevents any infinite while-loop hangs
+            for offset in range(1, num_lines - idx):
+                current_global_idx = idx + offset
+                if current_global_idx >= num_lines:
+                    break
+                    
+                res_line = lines[current_global_idx]
+                stripped_res = res_line.strip()
+                
+                # Check for the true table footer end
+                if "####" in stripped_res and len(tensor_list) > 0 and "NICS" not in stripped_res:
+                    in_nics_section = False
+                    break
+                
+                # Extract data blocks for the single Bq vertices
+                if "Ghost Atom" in stripped_res and "at Angstrom" in stripped_res:
+                    try:
+                        current_iso = None
+                        matrix_start_idx = None
+                        
+                        for lookahead in range(1, 15):
+                            check_idx = current_global_idx + lookahead
+                            if check_idx >= num_lines:
+                                break
+                            check_line = lines[check_idx].strip()
+                            
+                            if "Isotropic Shielding (sigma):" in check_line:
+                                iso_val = float(check_line.split()[-2])
+                                current_iso = -iso_val  # NICS = -isotropic
+                                
+                            if "Full 3x3 GIAO Tensor Matrix" in check_line:
+                                matrix_start_idx = check_idx + 1
+
+                        if current_iso is not None and matrix_start_idx is not None:
+                            nics_iso.append(current_iso)
+                            
+                            r0_str = lines[matrix_start_idx].replace('[', '').replace(']', '').split()
+                            r1_str = lines[matrix_start_idx+1].replace('[', '').replace(']', '').split()
+                            r2_str = lines[matrix_start_idx+2].replace('[', '').replace(']', '').split()
+                            
+                            row0 = [float(x) for x in r0_str]
+                            row1 = [float(x) for x in r1_str]
+                            row2 = [float(x) for x in r2_str]
+                            
+                            tensor_matrix = np.array([row0, row1, row2])
+                            tensor_list.append(tensor_matrix)
+                            
+                    except (ValueError, IndexError):
+                        pass
+            
+            # Zaps the outer master loop cleanly into the parsed state
+            idx = num_lines
+            continue
+            
+        else:
+            # Safe increment for standard lines to prevent frozen pointers
+            idx += 1
+
+    # Pack into single-frame list structures to match OrbVista's multi-step conventions
+    atom_types_out = [np.array(raw_types, dtype=int)]
+    atom_points_out = [np.array(raw_points)]
+    energies_out = [total_energy]
+
+    return atom_types_out, atom_points_out, energies_out, tensor_list, nics_iso
 
 def generate_vibration_trajectory(base_points, displacement_vectors, amplitude=0.4, steps=12):
     """

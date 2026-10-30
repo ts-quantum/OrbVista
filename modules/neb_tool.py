@@ -714,7 +714,8 @@ class NEB_Tool(QtWidgets.QDialog):
         self.lineEdit.setText("background changed")
         plotter.render()
 
-    def get_standardized_principal_axes(self, real_points):
+    @staticmethod
+    def get_standardized_principal_axes(real_points):
         """
         Calculates the principal axes of inertia and sorts them strictly by extent:
         Column 0 (X) = Longest axis
@@ -727,7 +728,7 @@ class NEB_Tool(QtWidgets.QDialog):
         cov_matrix = np.cov(shifted_points, rowvar=False)
         eigenvalues, eigenvectors = np.linalg.eigh(cov_matrix)
         
-        # Sortiere die Indizes absteigend (größter Eigenwert zuerst)
+        # Sort indices in decending order (largest eigenvalue first)
         idx = np.argsort(eigenvalues)[::-1]
         standardized_vectors = eigenvectors[:, idx]
         
@@ -752,8 +753,8 @@ class NEB_Tool(QtWidgets.QDialog):
             c_coords2 = coords2 - np.mean(coords2, axis=0)
             
             # 3. Determine the principal axes (vector matrix from the cuboid logic)
-            axes1 = self.get_standardized_principal_axes(c_coords1)
-            axes2 = self.get_standardized_principal_axes(c_coords2)
+            axes1 = NEB_Tool.get_standardized_principal_axes(c_coords1)
+            axes2 = NEB_Tool.get_standardized_principal_axes(c_coords2)
             
             # 4. Apply the principal-axis transformation:
             # Store the plain, flat (N, 3) arrays without surrounding square brackets.

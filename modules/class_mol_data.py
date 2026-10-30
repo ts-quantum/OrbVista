@@ -11,7 +11,7 @@ from modules.output_parser import (parse_orca_output, parse_nwchem_output,
                            parse_mopac_arc, parse_mopac_out, parse_mopac_frequencies,
                            create_z_matrix_dict,
                            parse_psi4_output, parse_psi4_frequencies,
-                           parse_nwchem_nics, parse_orca_nics
+                           parse_nwchem_nics, parse_orca_nics, parse_pyscf_nics
                            )
 
 from modules.sym_to_z import SYMBOL_TO_Z
@@ -32,14 +32,16 @@ class NicsImportDialog(QDialog):
         self.combo.setEditable(True)
         
         # default values for different QC Software
-        defaults = ["Bq", "He", "bqH", "Gh"]
+        defaults = ["Bq", "He", "bqH", "Gh", "Ghost:He"]
         
         if detected_solver == "ORCA":
             # He as default for ORCA
-            defaults = ["He", "Bq", "bqH", "Gh"]
+            defaults = ["He", "Bq", "bqH", "Gh", "GHOST-He"]
         elif detected_solver == "NWChem":
             # bqH as default for NWChem
-            defaults = ["bqH", "Bq", "He", "Gh"]
+            defaults = ["bqH", "Bq", "He", "Gh", "GHOST-He"]
+        elif detected_solver == "PySCF":
+            defaults = ["GHOST-He", "He", "Bq", "bqH", "Gh"]
             
         self.combo.addItems(defaults)
         layout.addWidget(self.combo)
@@ -60,7 +62,7 @@ class MoleculeData:
                  orb_labels=None, spin=None, grid_values=None, surf_mesh=None,
                  grid_indices=None, frequencies=None, modes=None, types=None, 
                  points=None, en=None, intensities=None, tensor_list= None, nics_iso=None,
-                 esp_link=None, is_gpaw=None
+                 esp_link=None, is_gpaw=False
                  ):
         self.name = name
         self.atom_points = atom_points # set of coordinates per frame
@@ -130,14 +132,27 @@ class MoleculeData:
                     at_num = SYMBOL_TO_Z.get(symbol, 0)
                     types.append(at_num) 
                     coords.append([float(x) for x in parts[1:4]])
-                
+
                 atom_types.append(np.array(types))
                 atom_points.append(np.array(coords))
                 cursor += num_atoms + 2
+
+                np_types = np.array(types)
+                c_count = np.sum(np_types == 6)
+                h_count = np.sum(np_types == 1)
+                org_frac = (c_count + h_count) / num_atoms
+                has_heavy_metal = np.any(np_types > 20)
+
+                if org_frac < 0.2 and (num_atoms >= 32 or has_heavy_metal):
+                    is_gpaw = True
+                else:
+                    is_gpaw = False
+
             except (ValueError, IndexError):
                 break
 
-        return cls(type='xyz', name=base, atom_types=atom_types, atom_points=atom_points, energies=energies)
+        return cls(type='xyz', name=base, atom_types=atom_types, 
+                   atom_points=atom_points, energies=energies, is_gpaw=is_gpaw)
 
     @classmethod
     def from_zma(cls, filepath):
@@ -180,7 +195,7 @@ class MoleculeData:
         if ext in ['.out', '.log', '.arc']:
             with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
                 lines = f.read()
-
+            # ---- ORCA BRANCH ----
             if "O R C A" in lines or "ORCA" in lines:
                 has_freq = "VIBRATIONAL FREQUENCIES" in lines 
                 has_opt = "GEOMETRY OPTIMIZATION CYCLE" in lines #or "CARTESIAN COORDINATES (A.U.)" in lines
@@ -287,7 +302,6 @@ class MoleculeData:
                         tensor_list=tensor_list,
                         nics_iso=nics_iso
                     )
-
             # --- NWCHEM BRANCH ---
             elif "Northwest Computational Chemistry Package" in lines or "NWChem" in lines:
                 # Check whether both tasks are present in the file.
@@ -379,9 +393,8 @@ class MoleculeData:
                         name=base, type='nics',
                         atom_types=synchronized_atom_types, atom_points=synchronized_atom_points, energies=energies,
                         tensor_list=tensor_list, nics_iso=nics_iso
-                    )
-                    
-                             
+                    )       
+            # --- MOPAC BRANCH ----
             elif "MOPAC" in lines or "MASS-WEIGHTED COORDINATE" in lines:
                 if "MASS-WEIGHTED COORDINATE" in lines:
                     # This is a MOPAC FORCE (frequency) file.
@@ -416,15 +429,16 @@ class MoleculeData:
                         atom_points=sync_points, 
                         energies=energies
                     ) 
+            # --- Psi4 BRANCH ----
             elif "Psi4" in lines or "==> Geometry <==" in lines or "Step    Total Energy" in lines or "==> Harmonic Vibrational Analysis <==" in lines:
                 has_psi4_freq = "Vibrational Frequencies [cm^-1]" in lines or "Vibrational Analysis" in lines
                 has_psi4_opt = "Geometry Convergence" in lines or "Step    Total Energy" in lines
                 if has_psi4_opt and not has_psi4_freq:
                     atom_types, atom_points, energies = parse_psi4_output(filepath)
-                    
                     synchronized_atom_types = [np.array(t, dtype=int) for t in atom_types]
                     synchronized_atom_points = [atom_points[i] for i in range(len(atom_points))]
                     energies = energies
+
                     return cls(
                         name=base, 
                         type='opt',
@@ -468,7 +482,33 @@ class MoleculeData:
                         en=['', en_freq],
                         intensities=['', intensities]
                     )
+            # --- PySCF NICS -----
+            elif "PySCF NICS Calculation" in lines or "OrbVista" in lines:
+                # get user 'Bq' NICS symbol
+                dialog = NicsImportDialog(detected_solver="PySCF", parent=None)
+                if dialog.exec() == QDialog.DialogCode.Accepted:
+                    nics_symbol = dialog.get_selected_symbol()
+                # Directly parse geometry, energies and tensors in one clean sweep!
+                atom_types, atom_points, energies, tensor_list, nics_iso = parse_pyscf_nics(filepath, bq_sym=nics_symbol)
 
+                # Wrap and synchronize the datatype layouts for the 2D/3D Slicing core
+                synchronized_atom_types = [np.array(t, dtype=int).flatten() for t in atom_types]
+                synchronized_atom_points = [atom_points[i] for i in range(len(atom_points))]
+
+                return cls(
+                    name=base, type='nics',
+                    atom_types=synchronized_atom_types, atom_points=synchronized_atom_points, energies=energies,
+                    tensor_list=tensor_list, nics_iso=nics_iso
+                )
+            else:
+                return cls(
+                    name="error"
+                )
+        else:
+            return cls(
+                name="error"
+            )
+            
         # Solid State DFT dens and esp cubes
     
     @classmethod
@@ -543,7 +583,8 @@ class MoleculeData:
             atom_types=np.array(atom_types),
             energies=energies,
             grid=grid,
-            grid_values=grid_values
+            grid_values=grid_values,
+            is_gpaw=True
         )
 
     @classmethod

@@ -11,3 +11,7 @@
 # IDE settings
 .DS_Store
 .vscode/
+
+# misc. folders
+/files/
+/build_manual/

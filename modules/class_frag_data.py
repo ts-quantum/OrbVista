@@ -33,7 +33,7 @@ def parse_obd_file(file_path):
     if not os.path.exists(file_path):
         return frag_dict
 
-    with open(file_path, 'r', encoding='utf-8') as f:
+    with open(file_path, 'r', encoding='cp1252') as f:
         lines = [line.strip() for line in f if line.strip() and not line.strip().startswith('#')]
 
     i = 0

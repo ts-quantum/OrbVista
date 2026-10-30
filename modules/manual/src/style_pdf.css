@@ -1,0 +1,337 @@
+/* ************************/
+/* Basic Layout Reset */
+/**************************/
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body { 
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+    background-color: #f4eff7e7;
+    color: #09042c;  /* global text color */
+}
+
+/* Global Header at the very top */
+.global-header {
+    height: 60px;
+    background-color: #1a252f; 
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    padding: 0 20px;
+    border-bottom: 1px solid #111a22;
+    flex-shrink: 0;
+}
+
+.app-title {
+    font-size: 1.2rem;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+}
+
+.app-logo {
+    height: 36px;
+    width: 36px;
+    margin-right: 14px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 2px solid #34495e; 
+    box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+}
+
+/* Main Application Layout Container */
+.app-layout {
+    display: flex;
+    flex-grow: 1;
+    height: calc(100vh - 60px);
+}
+
+/* Right: Main Content Area */
+.main-content {
+    flex-grow: 1;
+    padding: 40px;
+    overflow-y: auto;
+}
+
+h1 {
+    margin-bottom: 24px;
+    color: #2c3e50;
+    font-size: 2rem;
+    border-bottom: 2px solid #ecf0f1;
+    padding-bottom: 10px;
+}
+
+.running-text {
+    font-size: 0.80rem;
+    line-height: 1.6;
+    margin-bottom: 20px;
+    max-width: 750px;
+    text-align: justify;
+    hyphens: auto;
+    /* CRUCIAL: This line forces HTML to respect the line breaks (Enters) from your text file */
+    white-space: pre-line; 
+}
+
+.responsive-img {
+    max-width: 100%;
+    max-height: 400px;
+    object-fit: contain;
+    display: block;
+    margin: 25px 0;
+    border-radius: 6px;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.05);
+}
+
+.responsive-video {
+    width: 100%;
+    max-width: 480px;
+    height: auto;
+    display: block;
+    margin: 25px 0;
+    border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+}
+/* ==========================================================================
+   Print Optimization for Custom Script Viewport Boxes (style_pdf.css)
+   ========================================================================== */
+
+/* 1. Disable and hide the script download button entirely for printing */
+.script-download-btn {
+    display: none !important;
+}
+
+/* 2. Outer structure block container for the script file viewport */
+.script-container {
+    display: block !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    background-color: #eae8f8 !important; /* Forces your light violet/gray background */
+    border-radius: 8px;
+    margin: 25px 0;
+    
+    /* CRUCIAL: Forces the Chromium print engine to render background colors exactly as defined */
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+}
+
+/* 3. Static header bar above the script layout (title only) */
+.script-header {
+    background-color: #e5dede;
+    padding: 10px 16px;
+    display: flex;
+    justify-content: flex-start; /* Aligns title to the left since download button is hidden */
+    align-items: center;
+    border-bottom: 1px solid #dcd6d6;
+}
+
+.script-title {
+    color: #441111;  /* Text Color */
+    font-size: 0.9rem;
+    font-family: 'Segoe UI', sans-serif;
+    font-weight: 500;
+}
+
+/* 4. The main code viewport container (Format and Flow Overrides) */
+.script-box {
+    display: block !important;
+    padding: 16px !important;
+    color: #082358;  /* main text color */
+    font-family: 'Consolas', 'Courier New', Courier, monospace !important; 
+    font-size: 0.95rem !important;
+    line-height: 1.5 !important;
+    text-align: left !important;
+    
+    /* HEBEL 1: Fully eliminate height limitations and scrolling animations */
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+    
+    /* HEBEL 2: Enforce wrap handling so long lines wrap at page borders instead of overflowing */
+    white-space: pre-wrap !important;
+    word-break: keep-all !important;
+    overflow-wrap: break-word !important;
+}
+
+/* ==========================================================================
+   Print Optimization for Code and Input Viewport Boxes (style_pdf.css)
+   ========================================================================== */
+
+/* 1. Disable and hide interactive UI elements entirely for printing */
+.code-actions,
+.code-copy-btn,
+.code-download-btn {
+    display: none !important;
+}
+
+/* 2. Reset layout grids: Parent containers MUST use block display 
+      because active CSS flexboxes block standard A4 page-breaks */
+.app-layout,
+.main-content {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+}
+
+/* 3. Outer structure block container for the code file viewport */
+.code-container {
+    display: block !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    background-color: #1d1f21;
+    border: 1px solid #3c4246;
+    border-radius: 6px;
+    margin: 20px 0;
+    
+    /* Crucial: Allows the container box to split across multiple pages seamlessly */
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+}
+
+/* 4. Minimalist text header above the code (displays only icon and filename) */
+.code-header {
+    background-color: #2d3134;
+    padding: 8px 14px;
+    border-bottom: 1px solid #3c4246;
+    display: flex;
+    justify-content: flex-start; /* Aligns title to the left since action buttons are hidden */
+}
+
+/* 5. Inner text layout and runtime syntax container (PRE/CODE overrides)
+      Overrules Prism.js default styles to enforce wrapping and prevent cutting off */
+pre[class*="language-"], 
+code[class*="language-"],
+pre.code-box,
+pre.code-box code {
+    display: block !important; /* Preserves structure, indentation, and coloring rules */
+    max-width: 100% !important;
+    width: 100% !important;
+    
+    /* Enforces auto-wrapping at word boundaries, whitespaces, and punctuation operators */
+    white-space: pre-wrap !important; 
+    word-break: keep-all !important;
+    overflow-wrap: break-word !important;
+    
+    /* Eliminates any vertical boundaries or hidden viewport masks for the printer engine */
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important; 
+    
+    padding: 15px !important;
+    margin: 0 !important;
+}
+
+/* 6. Typography fine-tuning for crisp developer text replication */
+pre.code-box code {
+    font-family: 'Consolas', 'Courier New', Courier, monospace !important;
+    font-size: 0.9rem !important;
+    line-height: 1.4 !important;
+}
+
+/**************************/
+/* Styling for adaptive, auto-sizing inline molecules */
+/**************************/
+.inline-molecule {
+    display: inline-block;
+    vertical-align: middle;   /* Perfectly aligns the molecule with the text baseline */
+    margin: 0 6px;            /* Spacing so text doesn't stick to the outer bonds */
+    background-color: #d7e0f5;
+    border: 1px solid #e1e4e6;
+    border-radius: 4px;
+    
+    /* DYNAMIC SIZING CORES */
+    height: 48px;             /* Fixed elegant height within text rows */
+    width: auto;              /* Allows the width to scale dynamically with the content */
+    max-width: 180px;         /* Safeguard: prevents extremely long chains from breaking the row layout */
+    
+    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+}
+/* Styling for the inline reaction arrow between molecules */
+.reaction-arrow {
+    display: inline-block;
+    vertical-align: middle;
+    margin: 0 8px;          /* Clean spacing left and right of the arrow */
+    font-size: 1.2rem;
+    color: #010b11;         /* Matches the signature OrbVista blue theme */
+    font-weight: bold;
+    user-select: none;
+}
+/* Styling for the inline reaction plus operator between molecules */
+.reaction-operator {
+    display: inline-block;
+    vertical-align: middle;
+    margin: 0 6px;
+    font-size: 1.2rem;
+    color: #010b11; /* Same signature active blue as your theme links */
+    font-weight: bold;
+    user-select: none;
+}
+/**************************/
+/* Container for responsive, scrollable scientific tables */
+/**************************/
+.table-container {
+    max-width: 100%;
+    overflow-x: auto; /* Displays a horizontal scrollbar if the table exceeds window width */
+    margin: 25px 0;
+    border-radius: 6px;
+    border: 1px solid #e1e4e6;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.03);
+    /* FIXED: Shrinks the outer border container to the actual table width, 
+       but centers it or keeps it nicely aligned */
+    display: inline-block; 
+}
+
+.science-table {
+    /* FIXED: Removed width: 100% so columns only take the space they naturally need */
+    width: auto; 
+    min-width: 320px; /* Optional: Sets a beautiful minimum width so tiny tables don't look squeezed */
+    
+    border-collapse: collapse;
+    font-size: 0.75rem;
+    text-align: left;
+    background-color: #ffffff;
+}
+/* Typography for the scientific table caption header */
+.tab-caption {
+    font-family: 'Segoe UI', -apple-system, sans-serif;
+    font-size: 0.85rem;
+    font-weight: 600;      /* Slightly bold to catch the eye */
+    color: #2c3e50;        /* Elegant dark slate gray text */
+    background-color: #f8f9fa; /* Matches the table header background */
+    padding: 10px 15px;    /* Sits cleanly aligned within the container border */
+    border-bottom: 1px solid #e1e4e6;
+    text-align: left;
+    line-height: 1.4;
+}
+
+/* Elegant Table Headers */
+.science-table th {
+    background-color: #f8f9fa;
+    color: #80b1e2;
+    font-weight: 600;
+    padding: 12px 15px;
+    border-bottom: 2px solid #e1e4e6;
+    user-select: none;
+}
+
+/* Table Cells */
+.science-table td {
+    padding: 10px 15px;
+    border-bottom: 1px solid #f1f3f5;
+    color: #4a5568;
+}
+
+/* Hover effect to highlight rows dynamically */
+.science-table tbody tr:hover {
+    background-color: #f8fafc;
+}
+
+/* Clean border reset for the final row */
+.science-table tbody tr:last-child td {
+    border-bottom: none;
+}
