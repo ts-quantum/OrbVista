@@ -2585,7 +2585,7 @@ class OrbVista(QtWidgets.QMainWindow):
         
             expanded_pts = []
             for pt in atom_pts:
-                # Richtungsvektor vom Zentrum zum Atom
+                # Vector from center to atom
                 direction_vector = pt - plane_center
                 # Move the point outward and add it to the list
                 new_pt = plane_center + (direction_vector * expansion_factor)
