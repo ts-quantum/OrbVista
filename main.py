@@ -2897,7 +2897,7 @@ class OrbVista(QtWidgets.QMainWindow):
             job_type = ["opt", "freq", "ts", "opt/freq", "irc", "neb", "nics"]
             # ORCA supports GFN-xTB, so we extend the shared DFT list dynamically
             method = self.STANDARD_DFT + ["GFN-xTB"]
-            self.edit_bq_sym.setText('He')
+            self.edit_bq_sym.setText('He:')
             
         elif value == 'NWChem':
             job_type = ["opt", "freq", "ts", "opt/freq", "irc", "neb", "nics", "properties"]

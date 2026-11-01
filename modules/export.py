@@ -432,7 +432,7 @@ def create_3d_colorbar_group(v_min, v_max, mode, cmap_name="rainbow", height=1.5
     """
     visuals = [] 
     
-        # =====================================================================
+    # =====================================================================
     # 1. Solid 3D Colorbar (TRUE VOLUMETRIC BOX FOR PERFECT SHADING)
     # =====================================================================
     # We construct the scale bar directly as a true 3D solid cuboid (Box).
