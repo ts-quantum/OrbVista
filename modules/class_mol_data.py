@@ -39,7 +39,7 @@ class NicsImportDialog(QDialog):
             defaults = ["He", "Bq", "bqH", "Gh", "GHOST-He"]
         elif detected_solver == "NWChem":
             # bqH as default for NWChem
-            defaults = ["bqH", "Bq", "He", "Gh", "GHOST-He"]
+            defaults = ["bq", "Bq", "He", "Gh", "GHOST-He"]
         elif detected_solver == "PySCF":
             defaults = ["GHOST-He", "He", "Bq", "bqH", "Gh"]
             

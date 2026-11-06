@@ -1,5 +1,5 @@
 
-def gen_orca(mem, n_proc, charge, mult, job, method, basis, xyz_string):
+def gen_orca(mem, n_proc, charge, mult, job, method, basis, xyz_string, bq_sym):
     # 1. Translate job types for ORCA.
     job_kw = ""
     elprop_block = ""
@@ -43,8 +43,8 @@ end
 end
 """
     elif job == "nics":
-        job_kw = ""  # ORCA primarily controls NICS through %elprop.
-        elprop_block = "%elprop\n  Shielding = True\nend\n"
+        job_kw = ""  # ORCA primarily controls NICS through %eprnmr.
+        elprop_block = f"%eprnmr\n  Nuclei = all {bq_sym.strip(':')} {{ shift }}\nend\n"
 
     # 2. Build the parallelization and memory blocks.
     # ORCA expects memory per core (MaxCore) in MB.
@@ -61,9 +61,10 @@ end
     # ORCA requires an exclamation mark before the main keywords.
     orca_input = f"""! {method} {basis} {job_kw}
 
-{pal_block}{maxcore_block}{elprop_block}{scf_block}{irc_block}{neb_block}
+{pal_block}{maxcore_block}{scf_block}{irc_block}{neb_block}
 * xyz {charge} {mult}
 {xyz_string}*
+{elprop_block}
 """
     return orca_input
 
@@ -73,7 +74,16 @@ def gen_nwchem(mem, n_proc, charge, mult, job, method, basis, xyz_string, bq_sym
     # 1. Prepare the job task and additional blocks for NWChem.
     if method in {'HF', 'UHF', 'ROHF'}:
         theory = 'scf'
-        theory_block = f"scf\n {method}\n mult {mult}\nend"
+        if method == 'HF': m = 'RHF' 
+        else: m = method
+        if mult == "1": mult = "singlet"
+        elif mult == "2": mult = "doublet"
+        elif mult == "3": mult = "triplet" 
+        elif mult == "4": mult = "quartet"
+        elif mult == "5": mult = "quintet"
+        elif mult == "6": mult = "sextet"
+        else: mult = "#enter mulitplicity manually"
+        theory_block = f"scf\n {m}\n {mult}\nend"
     else:
         theory = "dft" 
         theory_block = f"dft\n xc {method}\n mult {mult}\nend"
@@ -184,8 +194,6 @@ memory {mem} mb
 permanent_dir ./
 scratch_dir ./scr
 
-{basis_block}
-
 charge {charge}
 
 {theory_block}
@@ -193,9 +201,8 @@ charge {charge}
 {dont_verify}
 geometry {geom_name} units angstroms noautoz 
 {xyz_string}end
-
 {end_geom}
-
+{basis_block}
 {neb_block}
 
 {task_line}

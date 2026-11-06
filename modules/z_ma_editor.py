@@ -1,13 +1,14 @@
 from PySide6 import QtWidgets, QtCore
 from modules.output_parser import ( zmatrix_to_cartesian )
-from qtpy import uic
 import re
+from modules.z_ma_editor_win import Ui_Form
 
-class z_ma_editor(QtWidgets.QDialog):
+class z_ma_editor(QtWidgets.QDialog, Ui_Form):
     def __init__(self, parent, zma_text, atom_0, atom_1):
         super().__init__(parent)
-        uic.loadUi('./modules/z_ma_editor_win.ui', self) # Loads your modified UI
-        
+        self.setupUi(self) #
+        self.setWindowTitle("Z-Matrix Editor") 
+
         self.atom_0 = atom_0
         self.atom_1 = atom_1
         

@@ -362,7 +362,7 @@ Opacity %</string>
       <property name="title">
        <string>Volumetric Grid Layout (requires update)</string>
       </property>
-      <widget class="QWidget" name="layoutWidget">
+      <widget class="QWidget" name="layoutWidget_1">
        <property name="geometry">
         <rect>
          <x>6</x>
@@ -451,7 +451,7 @@ Opacity %</string>
         </item>
        </layout>
       </widget>
-      <widget class="QWidget" name="layoutWidget">
+      <widget class="QWidget" name="layoutWidget_2">
        <property name="geometry">
         <rect>
          <x>194</x>
@@ -541,7 +541,7 @@ Opacity %</string>
       <property name="title">
        <string>Render &amp;&amp; Colorbar Settings</string>
       </property>
-      <widget class="QWidget" name="layoutWidget">
+      <widget class="QWidget" name="layoutWidget_3">
        <property name="geometry">
         <rect>
          <x>0</x>
@@ -635,7 +635,7 @@ Opacity %</string>
        <string>Clear Bqs</string>
       </property>
      </widget>
-     <widget class="QGroupBox" name="groupBox_2">
+     <widget class="QGroupBox" name="groupBox_21">
       <property name="geometry">
        <rect>
         <x>430</x>
@@ -748,7 +748,7 @@ Opacity %</string>
 (x × y × z)</string>
        </property>
       </widget>
-      <widget class="QWidget" name="layoutWidget">
+      <widget class="QWidget" name="layoutWidget_4">
        <property name="geometry">
         <rect>
          <x>10</x>
@@ -838,7 +838,7 @@ Opacity %</string>
         <string>Reset Plane</string>
        </property>
       </widget>
-      <widget class="QWidget" name="layoutWidget">
+      <widget class="QWidget" name="layoutWidget_5">
        <property name="geometry">
         <rect>
          <x>10</x>
@@ -860,7 +860,7 @@ Opacity %</string>
         </item>
        </layout>
       </widget>
-      <widget class="QWidget" name="layoutWidget">
+      <widget class="QWidget" name="layoutWidget_6">
        <property name="geometry">
         <rect>
          <x>35</x>
@@ -919,7 +919,7 @@ Opacity %</string>
        </layout>
       </widget>
      </widget>
-     <widget class="QWidget" name="layoutWidget">
+     <widget class="QWidget" name="layoutWidget_7">
       <property name="geometry">
        <rect>
         <x>0</x>
@@ -1509,7 +1509,7 @@ Opacity %</string>
        <enum>Qt::NoContextMenu</enum>
       </property>
       <property name="text">
-       <string>🎬Play / Pause</string>
+       <string>Play / Pause</string>
       </property>
      </widget>
      <widget class="QLabel" name="label_3">
@@ -1560,7 +1560,7 @@ Opacity %</string>
        </rect>
       </property>
       <property name="text">
-       <string>🎬Play / Pause</string>
+       <string>Play / Pause</string>
       </property>
      </widget>
     </widget>
@@ -1623,7 +1623,7 @@ Opacity %</string>
      </widget>
     </widget>
    </widget>
-   <widget class="QWidget" name="layoutWidget_2">
+   <widget class="QWidget" name="layoutWidget_8">
     <property name="geometry">
      <rect>
       <x>10</x>
@@ -1764,27 +1764,27 @@ Opacity %</string>
   <widget class="QStatusBar" name="statusbar"/>
   <action name="actionread_xyz">
    <property name="text">
-    <string>📥Import XYZ</string>
+    <string>Import XYZ</string>
    </property>
   </action>
   <action name="actionQuit">
    <property name="text">
-    <string>❌Quit</string>
+    <string>Quit</string>
    </property>
   </action>
   <action name="save_xyz">
    <property name="text">
-    <string>📤 Export XYZ File</string>
+    <string>Export XYZ File</string>
    </property>
   </action>
   <action name="save_mopac">
    <property name="text">
-    <string>📤 Export MOPAC Z-Matrix</string>
+    <string>Export MOPAC Z-Matrix</string>
    </property>
   </action>
   <action name="actionread_log">
    <property name="text">
-    <string>📥Import LOG</string>
+    <string>Import LOG</string>
    </property>
   </action>
   <action name="actionlargeprint">
@@ -1794,7 +1794,7 @@ Opacity %</string>
   </action>
   <action name="actionread_z_ma">
    <property name="text">
-    <string>📥Import Z-Matrix</string>
+    <string>Import Z-Matrix</string>
    </property>
   </action>
   <action name="actionSave_input">
@@ -1804,72 +1804,72 @@ Opacity %</string>
   </action>
   <action name="action2d_slicing">
    <property name="text">
-    <string>✂️ 2D Plane Slicing</string>
+    <string>2D Plane Slicing</string>
    </property>
   </action>
   <action name="actionNEB_Tool">
    <property name="text">
-    <string>🗺️ NEB (Nudged Elastic Band) Tool</string>
+    <string>NEB (Nudged Elastic Band) Tool</string>
    </property>
   </action>
   <action name="actionopen_DB">
    <property name="text">
-    <string>🗄️ Open Template DB</string>
+    <string>Open Template DB</string>
    </property>
   </action>
   <action name="actionsave_session">
    <property name="text">
-    <string>💾 Save Session</string>
+    <string>Save Session</string>
    </property>
   </action>
   <action name="actionload_session">
    <property name="text">
-    <string>📂Load Session</string>
+    <string>Load Session</string>
    </property>
   </action>
   <action name="actionLoad_MO_cube">
    <property name="text">
-    <string>🌐Load MO Cube</string>
+    <string>Load MO Cube</string>
    </property>
   </action>
   <action name="actionLoad_Dens_cube">
    <property name="text">
-    <string>🌐Load Density Cube</string>
+    <string>Load Density Cube</string>
    </property>
   </action>
   <action name="actionLoad_ESP_cube">
    <property name="text">
-    <string>🌐Load ESP Cube</string>
+    <string>Load ESP Cube</string>
    </property>
   </action>
   <action name="actionLoad_molden_file">
    <property name="text">
-    <string>📄Load MOLDEN File</string>
+    <string>Load MOLDEN File</string>
    </property>
   </action>
   <action name="actionLoad_fchk_file">
    <property name="text">
-    <string>📄Load FCHK File</string>
+    <string>Load FCHK File</string>
    </property>
   </action>
   <action name="actionLoad_gpaw_band_cube">
    <property name="text">
-    <string>💎Load Band Cube (GPAW)</string>
+    <string>Load Band Cube (GPAW)</string>
    </property>
   </action>
   <action name="actionLoad_gpaw_dens_cube">
    <property name="text">
-    <string>💎Load Density Cube (GPAW)</string>
+    <string>Load Density Cube (GPAW)</string>
    </property>
   </action>
   <action name="actionLoad_gpaw_esp_cube">
    <property name="text">
-    <string>💎Load ESP Cube (GPAW)</string>
+    <string>Load ESP Cube (GPAW)</string>
    </property>
   </action>
   <action name="action_draw_mo_cube">
    <property name="text">
-    <string>📊MO/Dens/Band Cube</string>
+    <string>MO/Dens/Band Cube</string>
    </property>
    <property name="iconText">
     <string>MO/Dens/Band cube</string>
@@ -1877,7 +1877,7 @@ Opacity %</string>
   </action>
   <action name="action_draw_esp_cube">
    <property name="text">
-    <string>📊ESP Cube</string>
+    <string>ESP Cube</string>
    </property>
   </action>
   <action name="action_draw_mo_molden">
@@ -1885,7 +1885,7 @@ Opacity %</string>
     <bool>true</bool>
    </property>
    <property name="text">
-    <string>⚛️ Molecular Orbitals (Wavefunction)</string>
+    <string>Molecular Orbitals (Wavefunction)</string>
    </property>
   </action>
   <action name="action_draw_esp_molden">
@@ -1893,7 +1893,7 @@ Opacity %</string>
     <bool>true</bool>
    </property>
    <property name="text">
-    <string>⚡ Electrostatic Potential (Wavefunction)</string>
+    <string>Electrostatic Potential (Wavefunction)</string>
    </property>
   </action>
   <action name="action_draw_dens_molden">
@@ -1901,57 +1901,57 @@ Opacity %</string>
     <bool>true</bool>
    </property>
    <property name="text">
-    <string>☁️ Electron Density (Wavefunction)</string>
+    <string>Electron Density (Wavefunction)</string>
    </property>
   </action>
   <action name="action_draw_spin_dens">
    <property name="text">
-    <string>🌀 Spin Density (Wavefunction)</string>
+    <string>Spin Density (Wavefunction)</string>
    </property>
   </action>
   <action name="action_draw_spin_mapped">
    <property name="text">
-    <string>🗺️ Mapped Spin Density (Wavefunction)</string>
+    <string>Mapped Spin Density (Wavefunction)</string>
    </property>
   </action>
   <action name="actionSave_Image">
    <property name="text">
-    <string>🖼️ Save Image (Render)</string>
+    <string>Save Image (Render)</string>
    </property>
   </action>
   <action name="action_export_povray">
    <property name="text">
-    <string>🎬 Export to Povray</string>
+    <string>Export to Povray</string>
    </property>
   </action>
   <action name="action_export_blender">
    <property name="text">
-    <string>🎨 Export to Blender</string>
+    <string>Export to Blender</string>
    </property>
   </action>
   <action name="action_export_Cube">
    <property name="text">
-    <string>📦 Export Standard Cube</string>
+    <string>Export Standard Cube</string>
    </property>
   </action>
   <action name="action_export_esp_cube">
    <property name="text">
-    <string>📦 Export ESP Cube</string>
+    <string>Export ESP Cube</string>
    </property>
   </action>
   <action name="actionHelp">
    <property name="text">
-    <string>📘Manual</string>
+    <string>Manual</string>
    </property>
   </action>
   <action name="actionCredits">
    <property name="text">
-    <string>👥 Credits &amp; About</string>
+    <string>Credits &amp; About</string>
    </property>
   </action>
   <action name="actionFreq_Anim">
    <property name="text">
-    <string>🎞️ Export Vibration Animation</string>
+    <string>Export Vibration Animation</string>
    </property>
    <property name="iconText">
     <string>Freq-Anim</string>
@@ -1967,7 +1967,7 @@ Opacity %</string>
   </action>
   <action name="actionNICS">
    <property name="text">
-    <string>🧲 Nucleus Independent Chemical Shift</string>
+    <string>Nucleus Independent Chemical Shift</string>
    </property>
   </action>
  </widget>

@@ -354,7 +354,7 @@ def parse_nwchem_output(file_path, bq_sym='bqH'):
                 if sym == bq_sym:
                     sym = 'Bq'
                 # Remove any numeric suffix from the element symbol, such as C1 -> C.
-                sym = re.match(r"([A-Z][a-z]?)", sym).group(1)
+                #sym = re.match(r"([A-Z][a-z]?)", sym).group(1)
                 
                 z_val = SYMBOL_TO_Z.get(sym, 0)
                 coords = [float(tokens[3]), float(tokens[4]), float(tokens[5])]

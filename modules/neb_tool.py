@@ -2,7 +2,6 @@ from PySide6 import QtWidgets, QtCore, QtGui
 from PySide6.QtWidgets import QFileDialog, QColorDialog, QMessageBox
 from PySide6.QtGui import QColor
 from pyvistaqt import QtInteractor 
-from qtpy import uic
 import os
 import numpy as np
 import vtk
@@ -16,12 +15,13 @@ from modules.class_mol_data import (MoleculeData)
 from modules.sym_to_z import SYMBOL_TO_Z
 Z_TO_SYMBOL = {v: k for k, v in SYMBOL_TO_Z.items()}
 from modules.mopac import xyz_to_mopac_zmat
+from modules.neb_tool_win import Ui_Form
 
-class NEB_Tool(QtWidgets.QDialog):
+class NEB_Tool(QtWidgets.QDialog, Ui_Form):
     def __init__(self, parent, name, id):
         super().__init__(parent)
-        uic.loadUi('./modules/neb_tool_win.ui', self) # Load the modified UI
-
+        self.setupUi(self) # 
+        self.setWindowTitle("Nudged Elastic Band (NEB) Reaction Path Tool")
         # 1. Buttons
         self.reorder_buttons = [self.reorder_1, self.reorder_2]
         for i in range(2):
@@ -747,6 +747,10 @@ class NEB_Tool(QtWidgets.QDialog):
             
             types2 = self.data[1].atom_types[self.id[1]]
             coords2 = self.data[1].atom_points[self.id[1]]
+
+            if len(coords1) != len(coords2):
+                self.lineEdit.setText("Error: The two structures must have the same number of atoms for overlay.")
+                return
             
             # 2. Center the coordinates by shifting their centroids to the origin
             c_coords1 = coords1 - np.mean(coords1, axis=0)

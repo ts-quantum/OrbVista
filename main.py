@@ -99,13 +99,15 @@ from modules.ftir import IRSpecDialog
 
 from modules.help import HelpWindow, CreditsWindow
 
-class OrbVista(QtWidgets.QMainWindow):
+from modules.main_window import Ui_MainWindow
+import faulthandler
+faulthandler.enable()
+class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-
+    def __init__(self):
+        super().__init__()
         #Load the UI Page
-        uic.loadUi('./main_window.ui', self)
+        self.setupUi(self)
         self.setWindowTitle("OrbVista 2")
         self.menuBar().setNativeMenuBar(False)
 
@@ -253,6 +255,58 @@ class OrbVista(QtWidgets.QMainWindow):
         self.mo_models = [self.mo_list_model,self.mo_list_beta_model]
         for view in self.mo_views:
             view.setFont(QtGui.QFont("Courier New", 9))
+
+        # =====================================================================
+        # 📑 SAFE UTF-8 EMOJI INJECTION FOR MAIN MENUS & ACTIONS
+        # =====================================================================
+        # This bypasses the buggy C++ QString translation layer of PySide6 
+        # to ensure absolute stability and completely prevent SegFaults.
+
+        # File & Session Operations
+        self.actionsave_session.setText("💾 Save Session")
+        self.actionload_session.setText("📂 Load Session")
+        self.actionopen_DB.setText("🗄️ Open Fragment Database")
+        self.actionQuit.setText("❌ Quit Application")
+        
+        # Structure & Log Ingestion
+        self.actionread_xyz.setText("📥 Import XYZ File")
+        self.actionread_z_ma.setText("📥 Import MOPAC Z-Matrix")
+        self.actionread_log.setText("📥 Import Log File")
+        self.actionLoad_molden_file.setText("📥 Load MOLDEN File")
+        self.actionLoad_fchk_file.setText("📥 Load FCHK File")
+        
+        # Volumetric Cube Ingestion (Gaussian/ORCA & GPAW)
+        self.actionLoad_MO_cube.setText("📦 Load MO Cube")
+        self.actionLoad_Dens_cube.setText("📦 Load Density Cube")
+        self.actionLoad_ESP_cube.setText("📦 Load ESP Cube")
+        self.actionLoad_gpaw_band_cube.setText("📦 Load Band Cube (GPAW)")
+        self.actionLoad_gpaw_dens_cube.setText("📦 Load Density Cube (GPAW)")
+        self.actionLoad_gpaw_esp_cube.setText("📦 Load ESP Cube (GPAW)")
+        # Quantum Chemical Property Rendering (Cubes & Wavefunctions)
+        self.action_draw_mo_cube.setText("🔮 MO/Dens/Band Cube")
+        self.action_draw_esp_cube.setText("🎨 ESP Cube")
+        self.action_draw_mo_molden.setText("🔮 Molecular Orbitals (Wavefunction)")
+        self.action_draw_esp_molden.setText("🎨 Electrostatic Potential (Wavefunction)")
+        self.action_draw_dens_molden.setText("🌌 Electron Density (Wavefunction)")
+        self.action_draw_spin_dens.setText("🌀 Spin Density (Wavefunction)")
+        self.action_draw_spin_mapped.setText("🎨 Mapped Spin Density (Wavefunction)")
+        self.actionNICS.setText("🧲 Nucleus Independent Chemical Shift")
+        
+        # Export & Production Pipelines
+        self.actionSave_Image.setText("📸 Save Image (Render)")
+        self.action_export_povray.setText("🎬 Export to Povray")
+        self.action_export_blender.setText("🎨 Export to Blender")
+        self.action_export_Cube.setText("📤 Export Standard Cube")
+        self.action_export_esp_cube.setText("📤 Export ESP Cube")
+        self.actionFreq_Anim.setText("🎞️ Export Vibration Animation")
+        self.save_xyz.setText("📤 Export XYZ File")
+        self.save_mopac.setText("📤 Export MOPAC Z-Matrix")
+        
+        # Auxiliary Analytical Modules & Documentation
+        self.action2d_slicing.setText("📊 2D Plane Slicing")
+        self.actionNEB_Tool.setText("🛣️ NEB (Nudged Elastic Band) Tool")
+        self.actionHelp.setText("❓ Manual")
+        self.actionCredits.setText("ℹ️ Credits & About")
 
         #Event connector
         self.actionsave_session.triggered.connect(self.save_session)
@@ -446,6 +500,8 @@ class OrbVista(QtWidgets.QMainWindow):
         self.temp_list = {}
         self.temp_dict = {}
 
+        self.copied_fragment = None
+
         self.ir_dialog = None
         ## Initialization of variables
         self.dataset_dict = {} # initialize dictionary for molecule files
@@ -627,7 +683,7 @@ class OrbVista(QtWidgets.QMainWindow):
         self.plotter.picker.PickProp(click_pos[0], click_pos[1], self.plotter.renderer)
         picked_actor = self.plotter.picker.GetActor()
         world_pos = np.array(self.plotter.picker.GetPickPosition())[:3]   
-        
+
         # --- 3D World Coordinate Compensation (Raycasting Core) ---
         focal_point = np.array(self.plotter.camera.focal_point)
         camera_pos = np.array(self.plotter.camera.position)
@@ -671,6 +727,13 @@ class OrbVista(QtWidgets.QMainWindow):
             if dists_to_ray[min_idx] < 0.65:
                 picked_atom_idx = min_idx
                 world_pos = all_coords[picked_atom_idx]
+
+        yellow = self.highlight_ids
+        rosa = self.rosa_highlight_ids
+
+        is_copy = False
+        if len(yellow) > 0 and len(rosa) == 2:
+            is_copy = True
                 
         # Initialize flat context menu with elegant custom dark layout styling
         menu = QMenu(self)
@@ -679,7 +742,7 @@ class OrbVista(QtWidgets.QMainWindow):
             "QMenu::item:selected { background-color: #3b82f6; color: white; }"
             "QMenu::separator { height: 2px; background-color: #3b82f6; margin: 4px; }"
         )
-        
+
         has_actions = False
         action_map = {}
         
@@ -690,27 +753,70 @@ class OrbVista(QtWidgets.QMainWindow):
             has_actions = True
             
         # SECTION 2: Atom actions (Injected if an atom center is detected near the projection ray)
-        if picked_atom_idx is not None:
+        if picked_atom_idx is not None and not is_copy:
             if has_actions:
                 menu.addSeparator()  # Add boundary line separating sections
             self.highlight_ids = [picked_atom_idx]
             
             menu.addSection(f" ")
             action_map[menu.addAction(f"➕⚛️ Add Atom to this center ({self.atom_box.currentText()})")] = self.add_atom_clicked
+            
             action_map[menu.addAction(f"➕📦 Add Group here ({self.frag_box.currentText()})")] = self.add_group_clicked
             action_map[menu.addAction(f"🔄📦 Replace with Fragment ({self.frag_box.currentText()})")] = self.repl_frag_clicked
+
+            if self.copied_fragment is not None:
+                menu.addSection(f"test ")
+                action_map[menu.addAction(f"➕📋 Add Copied Fragment ({self.copied_fragment.name})")] = lambda: self.add_group_clicked(paste=True)
+                action_map[menu.addAction(f"🔄📋 Replace with Copied Fragment ({self.copied_fragment.name})")] = lambda: self.repl_frag_clicked(paste=True)
+                action_map[menu.addAction(f"🗑️❌ Remove Copied Fragment ({self.copied_fragment.name}) from Clipboard")] = lambda: self._remove_copied_fragment()
+                menu.addSection(f" ")
+                
             action_map[menu.addAction(f"🔄⚛️ Change & Adapt Bond to ({self.atom_box.currentText()})")] = self.change_atom_clicked
             action_map[menu.addAction(f"🏷️⚛️ Change Element Type Only to ({self.atom_box.currentText()})")] = self.change_atom_type_only
             action_map[menu.addAction("🗑️❌ Delete this Atom")] = self.delete_atom_clicked
             has_actions = True
             
         # SECTION 3: Empty space fallback environment options
-        if not has_actions:
+        if not has_actions and not is_copy:
             action_map[menu.addAction("🎨 Change Background Color")] = self._change_background_color
             self.highlight_ids = []
             menu.addSection(" ")
             action_map[menu.addAction(f"✨⚛️ Spawn Atom at Click Position ({self.atom_box.currentText()})")] = lambda: self._spawn_atom_at_coordinates(world_pos, self.atom_box.currentText())
-            action_map[menu.addAction(f"✨📦 Spawn Group at Click Position ({self.frag_box.currentText()})")] = lambda: self._spawn_group_at_coordinates(world_pos, self.frag_box.currentText())
+            
+            template = self.fragment_dict.get(self.frag_box.currentText())
+            action_map[menu.addAction(f"✨📦 Spawn Group at Click Position ({self.frag_box.currentText()})")] = lambda: self._spawn_group_at_coordinates(world_pos, template)
+            
+            if self.copied_fragment is not None:
+                menu.addSection(" ")
+                action_map[menu.addAction(f"✨📋 Paste Copied Fragment at Click Position ({self.copied_fragment.name}-H)")] = lambda: self._spawn_group_at_coordinates(world_pos, self.copied_fragment)
+                action_map[menu.addAction(f"🗑️❌ Remove Copied Fragment ({self.copied_fragment.name}-H) from Clipboard")] = lambda: self._remove_copied_fragment()
+
+        ##### SECTION 4: Copy Group Action (Injected if a valid copy state is detected)
+        #### only active if two atoms are highlighted in rosa and at least one atom is highlighted in yellow
+        
+        from PySide6.QtWidgets import QWidgetAction, QLabel
+        def add_custom_section(title_text):
+            # We create a widget action to embed a real, fully styleable QLabel
+            section_action = QWidgetAction(menu)
+            label = QLabel(title_text)
+    
+            # This CSS maps exactly your desired look: background, padding and color
+            bcolor = "#5346c9"
+            color = "#f4f5f7"
+            label.setStyleSheet(
+                f"background-color: {bcolor}; color: {color}; padding: 6px 12px; "
+                "font-size: 11px; font-weight: bold; text-transform: uppercase; "
+                "border-bottom: 1px solid #3b82f6;"
+            )
+            
+            section_action.setDefaultWidget(label)
+            menu.addAction(section_action)
+        
+        if is_copy:
+            add_custom_section("📋 Clipboard")
+            action_map[menu.addAction("📑 Copy Group")] = lambda: self._copy_group(yellow, rosa)
+
+
         # Execute menu modally at current screen cursor positions
         selected_action = menu.exec(QCursor.pos())      
         
@@ -848,6 +954,105 @@ class OrbVista(QtWidgets.QMainWindow):
     def _change_background_color(self):
         bg_color = pv.Color(self.plotter.background_color).name
         self._open_color_dialog(bg_color, "Select Background Color", "background")
+
+    def _copy_group(self, yellow, rosa):
+        # FIX A: Convert NumPy int64 types safely into clean Python standard integers
+        clean_yellow = [int(idx) for idx in yellow]
+        clean_rosa = [int(idx) for idx in rosa]
+        
+        print(f"Generating dynamic template from group: yellow={clean_yellow}, rosa={clean_rosa}")
+        
+        # 1. Identify the anchor (overlap) and the master molecule's replacement target (only rosa)
+        anchor_set = set(clean_yellow).intersection(set(clean_rosa))
+        if not anchor_set:
+            print("❌ Error: No anchor atom found in the overlap of yellow and rosa!")
+            return
+        anchor_old_idx = list(anchor_set)[0]
+        
+        repl_set = set(clean_rosa).difference(set(clean_yellow))
+        if not repl_set:
+            print("❌ Error: No replacement target atom found in rosa!")
+            return
+        repl_target_old_idx = list(repl_set)[0]
+
+        # FIX B: Identify the active animation/trajectory frame index currently viewed in the UI.
+        # Fallback to 0 if your GUI object holds a single system blueprint.
+        f_idx = self.id
+        
+        # Fetch active frame coordinate arrays from the layered MoleculeData structure
+        active_types = self.data_.atom_types[f_idx]
+        active_points = self.data_.atom_points[f_idx]
+
+        # 2. Build the Index Mapping and extract types/coordinates from the active frame arrays
+        old_to_local = {}
+        copy_types = []
+        copy_points = []
+
+        copy_idx = set(clean_yellow).union(set([repl_target_old_idx]))
+        for local_idx, old_idx in enumerate(copy_idx):
+            old_to_local[old_idx] = local_idx
+            # Now indexing succeeds perfectly because we slice the sub-array of the active frame!
+            copy_types.append(int(active_types[old_idx]))
+            copy_points.append(list(active_points[old_idx]))
+
+        anchor_idx = old_to_local[anchor_old_idx]
+        repl_idx = old_to_local[repl_target_old_idx]
+
+        copy_types[repl_idx] = 1 # set replacement target atom type to 1 (hydrogen) for the template
+
+        # =====================================================================
+        # DYNAMIC BOND LENGTH NORMALIZATION FOR THE VIRTUAL HYDROGEN VECTOR
+        # =====================================================================
+        # Extract 3D coordinates as standard NumPy arrays for rapid vector math
+        pos_anchor = np.array(copy_points[anchor_idx])
+        pos_repl = np.array(copy_points[repl_idx])
+        
+        # Calculate the raw directional bond vector pointing from Anchor -> Replacement
+        bond_vector = pos_repl - pos_anchor
+        current_distance = np.linalg.norm(bond_vector)
+        
+        if current_distance > 0.001:
+            # Normalize vector to unit length and scale it to exactly 1.09 Ångström
+            target_bond_length = 1.09
+            normalized_vector = (bond_vector / current_distance) * target_bond_length
+            
+            # Recalculate and update the dynamic coordinates array in-place
+            new_repl_pos = pos_anchor + normalized_vector
+            copy_points[repl_idx] = new_repl_pos.tolist()
+            print(f"📐 Geometry Engine: Rescaled virtual hydrogen bond distance from {current_distance:.3f} Å to {target_bond_length:.2f} Å.")
+        else:
+            print("⚠️ Warning: Anchor and Replacement atoms occupy identical spatial coordinates. Distance scaling skipped.")
+
+        # Extract fragment chemical formula string excluding the virtual vector guide element
+        frag_types = np.delete(copy_types, repl_idx)
+        name, _ = self.gen_formula(frag_types)
+    
+        # Instantiate the fully compatible FragmentData structure
+        dynamic_fragment = FragmentData(
+            name=str(name), 
+            anchor_idx=anchor_idx, 
+            replace_vector_idx=repl_idx, 
+            atom_types=copy_types, 
+            atom_points=copy_points,
+            level='UserSelection',
+            comment="Dynamically extracted group template tracking bond vectors"
+        )
+
+        self.copied_fragment = dynamic_fragment  # Store the name for potential paste operations
+
+        self.remove_highlighted_atoms()  # Trigger the double-click event to refresh the UI and highlight the new fragment
+        
+        # 7. ROUTE DIRECTLY INTO YOUR FRAGMENT INSERTER ENGINE
+        # self.insert_fragment_at_atom(dynamic_fragment, target_atom_idx=repl_target_old_idx)
+
+    def _remove_copied_fragment(self):
+        if self.copied_fragment is not None:
+            print(f"Removing copied fragment: {self.copied_fragment.name}")
+            self.copied_fragment = None
+            self.remove_highlighted_atoms()  # Refresh the UI to clear highlights
+        else:
+            print("No copied fragment to remove.")
+
 # end color change by right click
 
 ##### Mpl 2D Rightclick Menu ####
@@ -1199,14 +1404,18 @@ class OrbVista(QtWidgets.QMainWindow):
             
             for name in files:
                 fname = os.path.basename(name)
-                if fname not in current:
-                    try:
-                        new_data = MoleculeData.from_xyz(name)
-                        self.dataset_dict[fname] = new_data
-                        current.append(fname)
-                        last_successful_key = fname  # track successful imports
-                    except Exception as e:
-                        failed_files.append(f"- {fname}: {e}")
+                try:
+                    new_data = MoleculeData.from_xyz(name)
+                    # if dataset name already exists
+                    if fname in current:
+                        k_name = self.create_new_name(fname)
+                    else:
+                        k_name = fname
+                    self.dataset_dict[k_name] = new_data
+                    current.append(k_name)
+                    last_successful_key = k_name  # track successful imports
+                except Exception as e:
+                    failed_files.append(f"- {fname}: {e}")
             
             # Synchronisiere die GUI-Liste
             self.list_model.setStringList(current)
@@ -1239,14 +1448,18 @@ class OrbVista(QtWidgets.QMainWindow):
             last_successful_key = None
             for name in files:
                 fname=os.path.basename(name)
-                if fname not in current:
-                    try:
-                        new_data = MoleculeData.from_zma(name)
-                        self.dataset_dict[fname]=new_data
-                        current.append(fname)
-                        last_successful_key = fname
-                    except Exception as e:
-                        failed_files.append(f"- {fname}: {e}")
+                try:
+                    new_data = MoleculeData.from_zma(name)
+                    # if dataset name already exists
+                    if fname in current:
+                        k_name = self.create_new_name(fname)
+                    else:
+                        k_name = fname
+                    self.dataset_dict[k_name] = new_data
+                    current.append(k_name)
+                    last_successful_key = k_name  # track successful imports
+                except Exception as e:
+                    failed_files.append(f"- {fname}: {e}")
             # synchronize GUI List
             self.list_model.setStringList(current)
             # Error Message
@@ -1314,18 +1527,29 @@ class OrbVista(QtWidgets.QMainWindow):
                         
                         # Feed both slices separately into your dictionary mapping layers
                         for obj in [opt_obj, freq_obj]:
+                            # if dataset name already exists
                             if obj.name not in current:
                                 self.dataset_dict[obj.name] = obj
                                 current.append(obj.name)
                                 # FIX A: Lock focus on the actually generated RAM key, NOT the raw filename!
                                 last_successful_key = obj.name
-                
+                            else:
+                                k_name = self.create_new_name(obj.name)  # Generate a unique name if a duplicate exists
+                                self.dataset_dict[k_name] = obj
+                                current.append(k_name)
+                                last_successful_key = k_name
+
                     # 3. THE STANDARD CASE: Single type calculations (opt, freq, nics, SP, etc.)
                     else:
                         if fname not in current:
                             self.dataset_dict[fname] = raw_data
                             current.append(fname)
                             last_successful_key = fname
+                        else:
+                            k_name = self.create_new_name(fname)  # Generate a unique name if a duplicate exists
+                            self.dataset_dict[k_name] = raw_data
+                            current.append(k_name)
+                            last_successful_key = k_name
                 
                 except Exception as e:
                     failed_files.append(f"- {fname}: {e}")
@@ -1360,21 +1584,25 @@ class OrbVista(QtWidgets.QMainWindow):
 
             for name in files:
                 fname = os.path.basename(name)
-                if fname not in current:
-                    try:
-                        new_data = MoleculeData.from_cube(name)
-                        
-                        # Guard
-                        if not new_data or new_data.name == "error":
-                            failed_files.append(f"- {fname}: not a valid cube file format")
-                            continue
-                            
-                        new_data.type = "mo_cube"
-                        self.dataset_dict[fname] = new_data
-                        current.append(fname)
-                        last_successful_key = fname  #
-                    except Exception as e:
-                        failed_files.append(f"- {fname}: {e}")
+                try:
+                    new_data = MoleculeData.from_cube(name)
+                    
+                    # Guard
+                    if not new_data or new_data.name == "error":
+                        failed_files.append(f"- {fname}: not a valid cube file format")
+                        continue
+                    new_data.type = "mo_cube"
+                    # if dataset name already exists
+                    if fname in current:
+                        k_name = self.create_new_name(fname)
+                    else:
+                        k_name = fname
+
+                    self.dataset_dict[k_name] = new_data
+                    current.append(k_name)
+                    last_successful_key = k_name  #
+                except Exception as e:
+                    failed_files.append(f"- {fname}: {e}")
 
             # Sync GUI List
             self.list_model.setStringList(current)
@@ -1405,21 +1633,25 @@ class OrbVista(QtWidgets.QMainWindow):
 
             for name in files:
                 fname = os.path.basename(name)
-                if fname not in current:
-                    try:
-                        new_data = MoleculeData.from_cube(name)
-                        
-                        # Failsafe-Guard
-                        if not new_data or new_data.name == "error":
-                            failed_files.append(f"- {fname}: not a valid cube file format")
-                            continue
-                            
-                        new_data.type = "dens_cube"
-                        self.dataset_dict[fname] = new_data
-                        current.append(fname)
-                        last_successful_key = fname  # 
-                    except Exception as e:
-                        failed_files.append(f"- {fname}: {e}")
+                try:
+                    new_data = MoleculeData.from_cube(name)
+                    
+                    # Failsafe-Guard
+                    if not new_data or new_data.name == "error":
+                        failed_files.append(f"- {fname}: not a valid cube file format")
+                        continue
+                    # if dataset name already exists
+                    if fname in current:
+                        k_name = self.create_new_name(fname)
+                    else:
+                        k_name = fname
+
+                    new_data.type = "dens_cube"
+                    self.dataset_dict[k_name] = new_data
+                    current.append(k_name)
+                    last_successful_key = k_name  # 
+                except Exception as e:
+                    failed_files.append(f"- {fname}: {e}")
                         
             # Sync
             self.list_model.setStringList(current)
@@ -1450,21 +1682,24 @@ class OrbVista(QtWidgets.QMainWindow):
 
             for name in files:
                 fname = os.path.basename(name)
-                if fname not in current:
-                    try:
-                        new_data = MoleculeData.from_cube(name)
-                        
-                        # Guard
-                        if not new_data or new_data.name == "error":
-                            failed_files.append(f"- {fname}: not a valid cube file format")
-                            continue
-                            
-                        new_data.type = "esp_cube"
-                        self.dataset_dict[fname] = new_data
-                        current.append(fname)
-                        last_successful_key = fname  #
-                    except Exception as e:
-                        failed_files.append(f"- {fname}: {e}")
+                try:
+                    new_data = MoleculeData.from_cube(name)
+                    
+                    # Guard
+                    if not new_data or new_data.name == "error":
+                        failed_files.append(f"- {fname}: not a valid cube file format")
+                        continue
+                    # if dataset name already exists
+                    if fname in current:
+                        k_name = self.create_new_name(fname)
+                    else:
+                        k_name = fname
+                    new_data.type = "esp_cube"
+                    self.dataset_dict[k_name] = new_data
+                    current.append(k_name)
+                    last_successful_key = k_name  #
+                except Exception as e:
+                    failed_files.append(f"- {fname}: {e}")
                         
             # Sync
             self.list_model.setStringList(current)
@@ -1495,21 +1730,23 @@ class OrbVista(QtWidgets.QMainWindow):
 
             for name in files:
                 fname = os.path.basename(name)
-                if fname not in current:
-                    try:
-                        new_data = MoleculeData.from_gpaw_cube(name)
-                        
-                        # Guard
-                        if not new_data or new_data.name == "error":
-                            failed_files.append(f"- {fname}: not a valid GPAW cube file format")
-                            continue
-                            
-                        new_data.type = "gpaw_band_cube"
-                        self.dataset_dict[fname] = new_data
-                        current.append(fname)
-                        last_successful_key = fname  # 
-                    except Exception as e:
-                        failed_files.append(f"- {fname}: {e}")
+                try:
+                    new_data = MoleculeData.from_gpaw_cube(name)
+                    # Guard
+                    if not new_data or new_data.name == "error":
+                        failed_files.append(f"- {fname}: not a valid GPAW cube file format")
+                        continue
+                    # if dataset name already exists
+                    if fname in current:
+                        k_name = self.create_new_name(fname)
+                    else:
+                        k_name = fname
+                    new_data.type = "gpaw_band_cube"
+                    self.dataset_dict[k_name] = new_data
+                    current.append(k_name)
+                    last_successful_key = k_name  # 
+                except Exception as e:
+                    failed_files.append(f"- {fname}: {e}")
                         
             # Sync
             self.list_model.setStringList(current)
@@ -1540,21 +1777,23 @@ class OrbVista(QtWidgets.QMainWindow):
 
             for name in files:
                 fname = os.path.basename(name)
-                if fname not in current:
-                    try:
-                        new_data = MoleculeData.from_gpaw_cube(name)
-                        
-                        # Guard
-                        if not new_data or new_data.name == "error":
-                            failed_files.append(f"- {fname}: not a valid GPAW cube file format")
-                            continue
-                            
-                        new_data.type = "gpaw_dens_cube"
-                        self.dataset_dict[fname] = new_data
-                        current.append(fname)
-                        last_successful_key = fname  # 
-                    except Exception as e:
-                        failed_files.append(f"- {fname}: {e}")
+                try:
+                    new_data = MoleculeData.from_gpaw_cube(name)
+                    # Guard
+                    if not new_data or new_data.name == "error":
+                        failed_files.append(f"- {fname}: not a valid GPAW cube file format")
+                        continue
+                    # if dataset name already exists
+                    if fname in current:
+                        k_name = self.create_new_name(fname)
+                    else:
+                        k_name = fname
+                    new_data.type = "gpaw_dens_cube"
+                    self.dataset_dict[k_name] = new_data
+                    current.append(k_name)
+                    last_successful_key = k_name  # 
+                except Exception as e:
+                    failed_files.append(f"- {fname}: {e}")
                         
             # Synchronisiere die GUI-Liste
             self.list_model.setStringList(current)
@@ -1585,21 +1824,24 @@ class OrbVista(QtWidgets.QMainWindow):
 
             for name in files:
                 fname = os.path.basename(name)
-                if fname not in current:
-                    try:
-                        new_data = MoleculeData.from_gpaw_cube(name)
-                        
-                        # Guard
-                        if not new_data or new_data.name == "error":
-                            failed_files.append(f"- {fname}: not a valid GPAW cube file format")
-                            continue
-                            
-                        new_data.type = "gpaw_esp_cube"
-                        self.dataset_dict[fname] = new_data
-                        current.append(fname)
-                        last_successful_key = fname  # 
-                    except Exception as e:
-                        failed_files.append(f"- {fname}: {e}")
+                try:
+                    new_data = MoleculeData.from_gpaw_cube(name)
+                    
+                    # Guard
+                    if not new_data or new_data.name == "error":
+                        failed_files.append(f"- {fname}: not a valid GPAW cube file format")
+                        continue
+                    # if dataset name already exists
+                    if fname in current:
+                        k_name = self.create_new_name(fname)
+                    else:
+                        k_name = fname
+                    new_data.type = "gpaw_esp_cube"
+                    self.dataset_dict[k_name] = new_data
+                    current.append(k_name)
+                    last_successful_key = k_name  # 
+                except Exception as e:
+                    failed_files.append(f"- {fname}: {e}")
                         
             # Sync
             self.list_model.setStringList(current)
@@ -1630,20 +1872,22 @@ class OrbVista(QtWidgets.QMainWindow):
 
             for name in files:
                 fname = os.path.basename(name)
-                if fname not in current:
-                    try:
-                        new_data = MoleculeData.from_molden(name)
-                        
-                        # Guard
-                        if not new_data:
-                            failed_files.append(f"- {fname}: not a valid molden file format")
-                            continue
-                            
-                        self.dataset_dict[fname] = new_data
-                        current.append(fname)
-                        last_successful_key = fname  # 
-                    except Exception as e:
-                        failed_files.append(f"- {fname}: {e}")
+                try:
+                    new_data = MoleculeData.from_molden(name)
+                    # Guard
+                    if not new_data:
+                        failed_files.append(f"- {fname}: not a valid molden file format")
+                        continue
+                    # if dataset name already exists
+                    if fname in current:
+                        k_name = self.create_new_name(fname)
+                    else:
+                        k_name = fname
+                    self.dataset_dict[k_name] = new_data
+                    current.append(k_name)
+                    last_successful_key = k_name  # 
+                except Exception as e:
+                    failed_files.append(f"- {fname}: {e}")
                         
             # Sync
             self.list_model.setStringList(current)
@@ -1674,20 +1918,23 @@ class OrbVista(QtWidgets.QMainWindow):
 
             for name in files:
                 fname = os.path.basename(name)
-                if fname not in current:
-                    try:
-                        new_data = MoleculeData.from_fchk(name)
-                        
-                        # Guard: Falls das Einlesen der Formatted Checkpoint Datei fehlgeschlagen ist
-                        if not new_data or new_data.name == "error":
-                            failed_files.append(f"- {fname}: not a valid fchk file format")
-                            continue
-                            
-                        self.dataset_dict[fname] = new_data
-                        current.append(fname)
-                        last_successful_key = fname  # 
-                    except Exception as e:
-                        failed_files.append(f"- {fname}: {e}")
+                try:
+                    new_data = MoleculeData.from_fchk(name)
+                    
+                    # Guard: Falls das Einlesen der Formatted Checkpoint Datei fehlgeschlagen ist
+                    if not new_data or new_data.name == "error":
+                        failed_files.append(f"- {fname}: not a valid fchk file format")
+                        continue
+                    # if dataset name already exists
+                    if fname in current:
+                        k_name = self.create_new_name(fname)
+                    else:
+                        k_name = fname
+                    self.dataset_dict[k_name] = new_data
+                    current.append(k_name)
+                    last_successful_key = k_name  # 
+                except Exception as e:
+                    failed_files.append(f"- {fname}: {e}")
                         
             # Sync
             self.list_model.setStringList(current)
@@ -1847,29 +2094,6 @@ class OrbVista(QtWidgets.QMainWindow):
         self.charge.setValue(0)
         self.mem_edit.setText("2000")
         self.n_proc.setValue(8)
-        # IR Spec.     
-        if self.data_.type == 'freq':
-            self.ftir_line_color = "#FF2600EA" # reset
-            # Create and launch the separate, safe IR window 
-            # We pass references to your existing menus and pick-handlers!
-            self.ir_dialog = IRSpecDialog(
-                parent=self, 
-                data_object=self.data_, 
-                context_menu_handler=self.show_2d_menu, 
-                pick_handler=self.on_step_picked
-            )
-
-            # Registriere ein Lambda-Event, das die Variable wieder auf None setzt,
-            # falls der Nutzer das Fenster manuell über das "X" schließt
-            self.ir_dialog.destroyed.connect(self._reset_dialog_variable)
-            
-            # Open as non-modal window so the user can look at both 3D view and spectrum!
-            self.ir_dialog.show()
-            
-            # Safely ensure PyVista mouse coordinates stay active
-            self.mouse_start_pos = None
-            if hasattr(self, 'plotter'):
-                self.plotter.interactor.setFocus()
         
         # Case 1: Optimization or Trajectory File
         if self.data_.type == 'opt':
@@ -1907,6 +2131,28 @@ class OrbVista(QtWidgets.QMainWindow):
                 f_list.append(label)
             self.freq_model.setStringList(f_list)
             self.stackedWidget.setCurrentIndex(1)
+            # IR Spec.     
+            self.ftir_line_color = "#FF2600EA" # reset
+            # Create and launch the separate, safe IR window 
+            # We pass references to your existing menus and pick-handlers!
+            self.ir_dialog = IRSpecDialog(
+                parent=self, 
+                data_object=self.data_, 
+                context_menu_handler=self.show_2d_menu, 
+                pick_handler=self.on_step_picked
+            )
+        
+            # Registriere ein Lambda-Event, das die Variable wieder auf None setzt,
+            # falls der Nutzer das Fenster manuell über das "X" schließt
+            self.ir_dialog.destroyed.connect(self._reset_dialog_variable)
+        
+            # Open as non-modal window so the user can look at both 3D view and spectrum!
+            self.ir_dialog.show()
+        
+            # Safely ensure PyVista mouse coordinates stay active
+            self.mouse_start_pos = None
+            if hasattr(self, 'plotter'):
+                self.plotter.interactor.setFocus()
 
         # Case 3: NICS
         elif self.data_.type == 'nics':
@@ -2154,7 +2400,7 @@ class OrbVista(QtWidgets.QMainWindow):
         ax = self.profile_canvases[tab].axes 
         canvas = self.profile_canvases[tab]
         ax.clear()
-        ax.plot(x,y,'o', color='#00FFCC', markersize=4, picker=True, pickradius=5)
+        ax.plot(x,y,'o:', color='#00FFCC', markersize=4, picker=True, pickradius=5)
         # keep offset (y-axis) consistent
         bg_color_rgba = canvas.figure.get_facecolor()
         current_qcolor = QColor.fromRgbF(*bg_color_rgba)
@@ -2972,7 +3218,7 @@ class OrbVista(QtWidgets.QMainWindow):
 
         # Call the respective text generator
         if software == 'ORCA':
-            full_input = gen_orca(mem, n_proc, charge, mult, job, method, basis, full_xyz_string)
+            full_input = gen_orca(mem, n_proc, charge, mult, job, method, basis, full_xyz_string, bq_sym)
         elif software == 'NWChem': 
             full_input = gen_nwchem(mem, n_proc, charge, mult, job, method, basis, full_xyz_string, bq_sym)
         elif software == 'Psi4 (Input File)':
@@ -3593,14 +3839,17 @@ class OrbVista(QtWidgets.QMainWindow):
                 "Re-ordering cancelled!"
             )
 
-    def _on_qt_double_click(self, event: QtGui.QMouseEvent):
-        """
-        Qt-native double-click event handler for the PyVista plotter.
-        """
+    def remove_highlighted_atoms(self):
         self.highlight_ids = []
         self.rosa_highlight_ids = []
         if hasattr(self, 'data_') and self.data_ is not None:
             self._redraw_and_render(self.data_, reset=False)
+
+    def _on_qt_double_click(self, event: QtGui.QMouseEvent):
+        """
+        Qt-native double-click event handler for the PyVista plotter.
+        """
+        self.remove_highlighted_atoms()
         
         # important: accept the event to prevent further propagation to other handlers
         event.accept()
@@ -3682,7 +3931,6 @@ class OrbVista(QtWidgets.QMainWindow):
         self._redraw_and_render(self.data_)
 
         self.update_geometry_output()
-
         # --- FIX: Immediately pass focus back to the Qt main window after the click ---
         self.activateWindow()
         self.setFocus()
@@ -4579,9 +4827,9 @@ class OrbVista(QtWidgets.QMainWindow):
         # 6. RE-DRAW IN PYVISTA
         self._redraw_and_render(self.data_, clear)
 
-    def _spawn_group_at_coordinates(self, coords, group_name):
+    def _spawn_group_at_coordinates(self, coords, template):
         """spawns a predefined group of atoms (fragment) at the clicked coordinates in 3D space."""
-        template = self.fragment_dict.get(group_name)
+        #template = self.fragment_dict.get(group_name)
         if template is None: return
         
         if not hasattr(self, 'data_') or self.data_ is None:
@@ -4617,10 +4865,14 @@ class OrbVista(QtWidgets.QMainWindow):
         # 6. RE-DRAW IN PYVISTA
         self._redraw_and_render(self.data_)
 
-    def add_group_clicked(self):
+    def add_group_clicked(self, paste = False):
         # 1. Retrieve the selected group template from the UI
-        group_name = self.frag_box.currentText()
-        template = self.fragment_dict.get(group_name)
+        if not paste:
+            group_name = self.frag_box.currentText()
+            template = self.fragment_dict.get(group_name)
+        else:
+            template = self.copied_fragment
+
         if template is None: return
 
         count = len(self.highlight_ids)
@@ -5064,15 +5316,19 @@ class OrbVista(QtWidgets.QMainWindow):
             self.highlight_ids = []
             self._redraw_and_render(self.data_)
 
-    def repl_frag_clicked(self):
+    def repl_frag_clicked(self, paste=False):
         # For coordinated attachment, exactly ONE central atom must be selected
         if len(self.highlight_ids) != 1:
             print("Please chose one atom to replace by fragment")
             return
 
-        # 1. get fragment template from the UI
-        frag_name = self.frag_box.currentText()
-        fragment = self.fragment_dict.get(frag_name)
+        if not paste:
+            # 1. get fragment template from the UI
+            frag_name = self.frag_box.currentText()
+            fragment = self.fragment_dict.get(frag_name)
+        else:
+            fragment = self.copied_fragment
+
         if fragment is None:
             return
 
@@ -6959,71 +7215,12 @@ if __name__ == '__main__':
 #- clean-up input generator, set job, basis, etc. based on 'software_select' --> solved
 #- re-implement radial pattern! (NICS) --> solved
 - hide progress bar; clean-up system messages.... --> started
-- create html multi-page manual
-
-=====================================================================
-DEVELOPER NOTES: ADVANCED CROSS-DATASET COPY & PASTE (CLIPBOARD)
-=====================================================================
-[Power-User Feature Specification - Target: Milestone 4]
-
-Goal: Allow users to isolate a quantum-mechanically optimized fragment 
-directly from a running geometry optimization (OPT trajectory tab) and 
-paste/attach it onto a completely separate molecule or unit cell in 
-another tab, completely bypassing manual XYZ file editing.
-
-Mathematical Logic (Dual-Layer Selection & Set Theory):
-1. The user selects the complex group using the primary selection layer 
-   (YELLOW -> self.highlight_ids).
-2. The user defines the connectivity/valence axis using the secondary 
-   selection layer (PINK -> self.vector_ids). Exactly two atoms must be pink.
-
-The Order-Independent Anchor-to-Replacement Discriminator:
-- ANCHOR ATOM      = (YELLOW_SET) intersected with (PINK_SET)
-                     (The bonding atom inside the copied fragment)
-- REPLACEMENT ATOM = (PINK_SET) minus (YELLOW_SET)
-                     (The framework atom indicating the exit vector)
-
-Global Clipboard Mechanism & Cross-Tab Translation:
-- Upon pressing 'Copy', the backend extracts the coordinates and element 
-  types of the yellow group, translates the coordinate origin (0,0,0) 
-  exactly onto the Anchor Atom, and aligns the directional vector:
-  v_axis = coord(Replacement) - coord(Anchor)
-- This temporary 'Fragment' object is pushed into the global application 
-  RAM clipboard (singleton architecture).
-- When switching tabs and selecting 'Paste as Replacement' on a target 
-  hydrogen atom, the backend drops the target H, aligns the global 
-  clipboard fragment's internal v_axis parallel to the target framework's 
-  original bond axis, and stacks the new coordinates into the active 
-  NumPy structure via np.vstack.
-
-Status: Scientifically validated USP (Unique Selling Point). 
-Implementation blueprint saved for the upcoming Editor update block.
-=====================================================================
-DEVELOPER NOTES: CLIPBOARD BEHAVIOR & FALLBACK DISCRIMINATOR
-=====================================================================
-[Extension to Milestone 4 - Context-Sensitive Paste Logic]
-
-The backend dynamically evaluates the content of the global Clipboard 
-and the click target to determine the correct layout mode on the fly:
-
-Scenario A: Free-Space Spawning (No Orientation Axis Defined)
-- If (PINK_SET) is empty during the 'Copy' action, the fragment is 
-  flagged as UNORIENTED.
-- The context menu dynamically restricts the action to a simple 
-  "Spawn Fragment at Click Position" using a standard Center of Mass mapping.
-
-Scenario B: Context-Sensitive Fallback (Oriented Fragment, Empty Target)
-- If a valid oriented fragment exists in the Clipboard (Anchor + Axis defined), 
-  but the user clicks on EMPTY SPACE (no target atom hit):
-- The backend triggers a deliberate fallback mechanism: It suppresses the 
-  directional rotation, IGNORES the framework replacement logic, and safely 
-  spawns the group unoriented directly at the computed 3D world_pos.
-- The full chemical bond alignment/replacement matrix ONLY fires if a real 
-  framework atom (e.g., Target Hydrogen) is actively targeted by the right-click.
-=====================================================================
+- create html multi-page manual --> started
 
 
 Roadmap for next Version:
+- insert magnetic shield tensor ellipsoid (small number of NICS points)
+- provide NMR Spectra plot for real atoms 
 (- add '*'-logic for saved/unsaved 'new' molecules (also mind 'NEB Tool'))
 - multiple Planes in 2D Slicing
 - animate and export (mp4, povray, blender) iso value sweep
@@ -7063,6 +7260,39 @@ Roadmap for next Version:
 # - ENTER / SPACE      : Merge arrays, destroy temporary layered masks & reset view
 # - ESCAPE             : Cancel transformation & snap back to frozen initial points
 # ==============================================================================
+"""
+=====================================================================
+Fragment COPY & PASTE (CLIPBOARD)
+=====================================================================
+
+Goal: Allow users to isolate a quantum-mechanically optimized fragment 
+directly from a running geometry optimization (OPT trajectory tab) and 
+paste/attach it onto the same or a completely separate molecule in 
+another tab, completely bypassing manual XYZ file editing.
+
+Mathematical Logic (Dual-Layer Selection & Set Theory):
+1. The user selects the complex group using the primary selection layer 
+   (YELLOW).
+2. The user defines the connectivity/valence axis using the secondary 
+   selection layer (PINK). Exactly two atoms must be pink.
+
+The Order-Independent Anchor-to-Replacement Discriminator:
+- ANCHOR ATOM      = belongs to YELLOW and PINK group
+                     (The bonding atom inside the copied fragment)
+- REPLACEMENT ATOM = PINK only
+                     (The framework atom indicating the exit vector)
+
+Usage:
+- copy highlighted group via right-click menu
+- click on empty space to spawn group at custom position,
+(Hydrogen Atom is automatically added to Anchor Atom)
+- click on an atom to replace this atom with the copied group
+- clear clipboard also via right-click menu (multiple paste 
+operations possible)
+- operation can be applied either in the same dataset or a 
+completely different dataset
+"""
+
 
 # ==============================================================================
 # ORBVISTA TEMPLATE & FRAGMENT WORKFLOW MANUAL (*.obd)

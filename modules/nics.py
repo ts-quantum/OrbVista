@@ -302,46 +302,63 @@ def get_ellipsoid_normal_for_point(i, nics_points, center, halbachsen):
 def reconstruct_rbf_surface(nics_points, grid_resolution=40):
     """
     Reconstructs a perfectly smooth, organic surface from scattered NICS points
-    using a 3D Radial Basis Function (RBF) distance field.
+    using a 3D Radial Basis Function (RBF) distance field with explicit
+    inner and outer boundary constraints to prevent surface blowing up.
     """
+
     # 1. Determine the geometric center of the point cloud
     center = nics_points.mean(axis=0)
     
-    # 2. Prepare the RBF training data
-    # Surface points get a value of 0.0
-    x_train = list(nics_points[:, 0])
-    y_train = list(nics_points[:, 1])
-    z_train = list(nics_points[:, 2])
-    d_train = list(np.zeros(len(nics_points)))
+    # 2. Prepare the RBF training data lists
+    x_train = []
+    y_train = []
+    z_train = []
+    d_train = []
     
-    # Inside anchor: Add the center point with a value of -1.0
+    # CONDITION A: Real surface points get a value of 0.0
+    for pt in nics_points:
+        x_train.append(pt[0])
+        y_train.append(pt[1])
+        z_train.append(pt[2])
+        d_train.append(0.0)
+        
+        # CONDITION B: FIX - Inject an outer ghost shell (Exterior Constraints)
+        # We calculate the vector from center to the surface point and push it outwards
+        vec = pt - center
+        norm = np.linalg.norm(vec)
+        if norm > 0.001:
+            # Push outwards by a safe shell distance of 0.8 Angstrom
+            outer_pt = pt + (vec / norm) * 0.8
+            x_train.append(outer_pt[0])
+            y_train.append(outer_pt[1])
+            z_train.append(outer_pt[2])
+            d_train.append(1.0) # Outer space must strictly be positive!
+
+    # CONDITION C: Inside anchor - Center point gets a value of -1.0
     x_train.append(center[0])
     y_train.append(center[1])
     z_train.append(center[2])
     d_train.append(-1.0)
     
     # 3. Initialize the 3D RBF Interpolator
-    # 'thin_plate' or 'linear' often work best for smooth physical boundaries
-    #print("Training 3D RBF Distance Field...")
+    # 'linear' with a small smooth anchor is extremely stable against edge oscillations
     rbf_3d = Rbf(
         x_train, y_train, z_train, d_train,
-        function='thin_plate',
-        smooth=1e-3
+        function='linear',
+        smooth=1e-2
     )
     
     # 4. Create a clean, uniform 3D bounding box (ImageData) around the points
-    mins = nics_points.min(axis=0) - 1.5  # Add a safe margin of 1.5 Angstrom
+    mins = nics_points.min(axis=0) - 1.5
     maxs = nics_points.max(axis=0) + 1.5
     
     grid_x = np.linspace(mins[0], maxs[0], grid_resolution)
     grid_y = np.linspace(mins[1], maxs[1], grid_resolution)
     grid_z = np.linspace(mins[2], maxs[2], grid_resolution)
     
-    # Create evaluation meshgrid
     X, Y, Z = np.meshgrid(grid_x, grid_y, grid_z, indexing='ij')
     
     # 5. Evaluate the RBF function on the entire 3D grid space
-    #print("Evaluating RBF field on uniform grid...")
     flat_X = X.ravel()
     flat_Y = Y.ravel()
     flat_Z = Z.ravel()
@@ -349,7 +366,6 @@ def reconstruct_rbf_surface(nics_points, grid_resolution=40):
     interpolated_field = rbf_3d(flat_X, flat_Y, flat_Z)
     
     # 6. Build the PyVista ImageData context
-    # PyVista loves C-order/Fortran conversions for uniform grids
     grid = pv.ImageData()
     grid.dimensions = (grid_resolution, grid_resolution, grid_resolution)
     grid.spacing = (
@@ -360,11 +376,12 @@ def reconstruct_rbf_surface(nics_points, grid_resolution=40):
     grid.origin = mins
     grid.point_data["distance_field"] = interpolated_field.reshape(X.shape, order='F').ravel(order='C')
     
-    # 7. Extract the isosurface precisely at 0.0 (where our Bq points live!)
+    # 7. Extract the isosurface precisely at 0.0 (where our real Bq points live!)
     smooth_surface = grid.contour([0.0], scalars="distance_field")
     
     return smooth_surface
 
+# Alternative Surface Interpolation Method
 def reconstruct_deformed_ellipsoid(nics_points, u_res=30, v_res=30):
     """
     Constructs a parametric ellipsoid and organically deforms its vertices
@@ -445,31 +462,55 @@ def plot_nics_data(types, points, surface, modus, nics_tensor, nics_data):
     nics_points = np.array([all_points[idx] for idx in nics_indices])
 
     if surface == 'plane':
-        # 1. Determine the center and normal
+        # 1. Determine the exact geometric center
         center = nics_points.mean(axis=0)
-        normal = get_normal_for_point(0, nics_points)
 
         # =====================================================================
-        # CORRECTION: SPACE-INDEPENDENT SIZE CALCULATION
+        # RIGID TRACKING VIA FULL COVARIANCE ANALYSIS (PCA)
         # =====================================================================
-        # Instead of measuring along the global X/Y axes, calculate the actual 3D extent.
-        # Measure the maximum 3D distance of all Bq points from their center.
+        centered_pts = nics_points - center
+        cov_matrix = np.cov(centered_pts, rowvar=False)
+        eigenvalues, eigenvectors = np.linalg.eigh(cov_matrix)
+        
+        # eigenvectors[:, 0] is the perfect normal vector (smallest variance)
+        # eigenvectors[:, 2] is the longest main extension axis of the real points
+        normal = eigenvectors[:, 0]
+        u_vector = eigenvectors[:, 2]
+        
+        # Symmetrically construct the third orthogonal helper vector via cross product
+        v_vector = np.cross(normal, u_vector)
+
+        # =====================================================================
+        # SPACE-INDEPENDENT SIZE CALCULATION
+        # =====================================================================
         distances_to_center = np.linalg.norm(nics_points - center, axis=1)
         max_radius = distances_to_center.max() if len(distances_to_center) > 0 else 3.0
-        
-        # Safe square edge length in space
         safe_size = 1.8 * max_radius
 
-        # Create a high-resolution 2D plane with the correct spatial orientation.
-        # Its orientation is independent of the object's rotation.
+        # 2. Create a standard baseline flat plane centered at the origin
+        # pointing strictly upwards along the global Z-axis [0, 0, 1]
         fine_plane = pv.Plane(
-            center=center,
-            direction=normal,
-            i_size=safe_size,   # Quadratischer, unzerstörbarer Schutz
+            center=(0, 0, 0),
+            direction=(0, 0, 1),
+            i_size=safe_size,   
             j_size=safe_size,
             i_resolution=150,
             j_resolution=150
         )
+
+        # =====================================================================
+        # TRANSFORMS MATRIX COUPLING (LOCK INTERNAL ROTATION TO REAL AXES)
+        # =====================================================================
+        # construct a transformation matrix that maps the global Z-plane
+        # exactly onto the true PCA coordinate matrix framework [u_vector, v_vector, normal]
+        transformation_matrix = np.eye(4)
+        transformation_matrix[0:3, 0] = u_vector  # Map local X to real row axis
+        transformation_matrix[0:3, 1] = v_vector  # Map local Y to real column axis
+        transformation_matrix[0:3, 2] = normal    # Map local Z to real normal axis
+        transformation_matrix[0:3, 3] = center    # Inject the spatial translation shift
+
+        # Apply the transformation matrix directly to the mesh points in-place
+        fine_plane.transform(transformation_matrix)
 
     elif surface == 'ellipsoid': 
         # Determine the semi-axes for the high-resolution visualization ellipsoid
@@ -486,6 +527,7 @@ def plot_nics_data(types, points, surface, modus, nics_tensor, nics_data):
 
     elif surface == 'iso-surface': 
         fine_plane = reconstruct_rbf_surface(nics_points, grid_resolution=30)
+        #fine_plane = reconstruct_deformed_ellipsoid(nics_points) # alternative surface interpolation
 
     # --- VISUALIZATION ---
     if modus == 'zz':

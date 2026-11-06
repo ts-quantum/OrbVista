@@ -3,7 +3,6 @@ from PySide6.QtWidgets import QColorDialog, QMessageBox, QFileDialog
 from PySide6.QtGui import QColor
 from PySide6.QtCore import QStringListModel, QThread, Signal
 from pyvistaqt import QtInteractor 
-from qtpy import uic
 import pyvista as pv
 import numpy as np
 import os, io
@@ -24,7 +23,7 @@ from modules.draw import (draw_mol, cpk_colors, cov_radii, default_radius,
 from modules.nics import (cuboid, gen_bounding_plane)
 from modules.export import (export_pov_colorbar, export_pov_esp, export_pov_mol, export_pov_header_esp,
                             export_pov_header_mol, export_mol_only, export_pov_header_mol_only, create_3d_colorbar_group)
-
+from modules.two_d_slicing_win import Ui_Form
 class ESPWorkerThread(QThread):
     finished = Signal(object)  # returns final data
     error = Signal(str)
@@ -106,12 +105,12 @@ class ESPWorkerThread(QThread):
         except Exception as e:
             self.error.emit(str(e))
 
-class two_d_slicing(QtWidgets.QDialog):
+class two_d_slicing(QtWidgets.QDialog, Ui_Form):
     def __init__(self, parent, mode, atm_types, atm_points, grid_points, 
                  grid_data, tensor_list, nics_iso, molden_dict):
         super().__init__(parent)
-        uic.loadUi('./modules/two_d_slicing_win.ui', self) # Loads your modified UI
-        
+        self.setupUi(self)
+        self.setWindowTitle("2D Slicing & Contour Plotting")
         self.atm_types = atm_types
         self.atm_points = atm_points
         self.grid_points = grid_points
