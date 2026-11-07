@@ -16,7 +16,7 @@
   <widget class="QWidget" name="layoutWidget_7">
    <property name="geometry">
     <rect>
-     <x>468</x>
+     <x>600</x>
      <y>500</y>
      <width>341</width>
      <height>36</height>
@@ -70,7 +70,7 @@
   <widget class="QWidget" name="layoutWidget_6">
    <property name="geometry">
     <rect>
-     <x>259</x>
+     <x>240</x>
      <y>100</y>
      <width>211</width>
      <height>50</height>
@@ -119,9 +119,9 @@
   <widget class="QWidget" name="layoutWidget">
    <property name="geometry">
     <rect>
-     <x>468</x>
+     <x>460</x>
      <y>40</y>
-     <width>108</width>
+     <width>110</width>
      <height>91</height>
     </rect>
    </property>
@@ -139,7 +139,7 @@
     <item row="2" column="0">
      <widget class="QPushButton" name="recalc_molden_grid">
       <property name="text">
-       <string>recalc grid</string>
+       <string>Recalc Grid</string>
       </property>
      </widget>
     </item>
@@ -164,7 +164,7 @@
   <widget class="QTabWidget" name="mo_tab">
    <property name="geometry">
     <rect>
-     <x>728</x>
+     <x>750</x>
      <y>10</y>
      <width>211</width>
      <height>131</height>
@@ -209,12 +209,15 @@
     <rect>
      <x>18</x>
      <y>510</y>
-     <width>441</width>
-     <height>16</height>
+     <width>561</width>
+     <height>41</height>
     </rect>
    </property>
    <property name="text">
     <string>idle</string>
+   </property>
+   <property name="wordWrap">
+    <bool>true</bool>
    </property>
   </widget>
   <widget class="QWidget" name="three_d_view" native="true">
@@ -230,7 +233,7 @@
   <widget class="QWidget" name="layoutWidget_3">
    <property name="geometry">
     <rect>
-     <x>258</x>
+     <x>240</x>
      <y>20</y>
      <width>125</width>
      <height>60</height>
@@ -264,7 +267,7 @@
     <rect>
      <x>8</x>
      <y>20</y>
-     <width>233</width>
+     <width>221</width>
      <height>100</height>
     </rect>
    </property>
@@ -286,7 +289,7 @@
     <item row="1" column="0">
      <widget class="QPushButton" name="add_bd_plane">
       <property name="text">
-       <string>Add Bd Plane</string>
+       <string>Add Plane</string>
       </property>
      </widget>
     </item>
@@ -300,7 +303,7 @@
     <item row="2" column="0">
      <widget class="QPushButton" name="reset_bd_plane">
       <property name="text">
-       <string>Reset Bd Plane</string>
+       <string>Reset Plane</string>
       </property>
      </widget>
     </item>
@@ -309,7 +312,7 @@
   <widget class="QWidget" name="layoutWidget_4">
    <property name="geometry">
     <rect>
-     <x>258</x>
+     <x>250</x>
      <y>50</y>
      <width>104</width>
      <height>49</height>
@@ -343,7 +346,7 @@
     <rect>
      <x>580</x>
      <y>40</y>
-     <width>153</width>
+     <width>161</width>
      <height>94</height>
     </rect>
    </property>

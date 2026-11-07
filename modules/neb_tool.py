@@ -129,7 +129,7 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
         if self.data[plt_id] is None:
             return
 
-        num_steps = len(self.data[plt_id].atom_types)
+        num_steps = len(self.data[plt_id].energies)
         step_list = [str(i) for i in range(num_steps)]
         
         # --- NEW: Determine the index dynamically ---
@@ -153,7 +153,7 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
         self.step_boxes[plt_id].blockSignals(False)
         self.reordering_active[plt_id] = False
         self._redraw_and_render(plt_id, step_id=self.id[plt_id])
-        self.lineEdit.setText(f"Loaded {name} with {num_steps} step(s) in Viewport {plt_id+1}")
+        self.lineEdit.setText(f"ℹ️ Loaded {name} with {num_steps} step(s) in Viewport {plt_id+1}")
 
     def _on_step_changed(self, index, plt_id):
         if index < 0:  # Ignore invalid indices while clearing
@@ -366,20 +366,20 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
         if plotter_idx in {0, 1}:
             # Easily extendable here
             actions = {
-                "Save XYZ": self.handle_save_xyz,
-                "Save Z-Matrix": self.handle_save_z_ma,
-                "Copy Image": self.handle_copy_image,
-                "Save Image": self.handle_save_image,
-                "Change Background": self.handle_change_bgr,
+                "💾 Save XYZ": self.handle_save_xyz,
+                "💾 Save Z-Matrix": self.handle_save_z_ma,
+                "👥 Copy Image": self.handle_copy_image,
+                "📸 Save Image": self.handle_save_image,
+                "🎨 Change Background": self.handle_change_bgr,
             }
         elif plotter_idx in {2,3}: # Overlay and TS Interpolation
             actions = {
-                "Create new Mol Object": self.handle_new_mol_obj,
-                "Save XYZ": self.handle_save_xyz,
-                "Save Z-Matrix": self.handle_save_z_ma,
-                "Copy Image": self.handle_copy_image,
-                "Save Image": self.handle_save_image,
-                "Change Background": self.handle_change_bgr,
+                "✨ Create new Mol Object": self.handle_new_mol_obj,
+                "💾 Save XYZ": self.handle_save_xyz,
+                "💾 Save Z-Matrix": self.handle_save_z_ma,
+                "👥 Copy Image": self.handle_copy_image,
+                "📸 Save Image": self.handle_save_image,
+                "🎨 Change Background": self.handle_change_bgr,
             }
 
         # 2. Dynamically add actions
@@ -542,9 +542,9 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
                     symbol = Z_TO_SYMBOL.get(int(at_num), "X") 
                     f.write(f"{symbol:2} {atom_coord[0]:12.8f} {atom_coord[1]:12.8f} {atom_coord[2]:12.8f}\n")
                 
-                self.lineEdit.setText(f"Export successful: {os.path.basename(path)}")
+                self.lineEdit.setText(f"✅ Export successful: {os.path.basename(path)}")
             except Exception as e:
-                self.lineEdit.setText(f"Error writing XYZ-File: {e}")
+                self.lineEdit.setText(f"❌ Error writing XYZ-File: {e}")
 
     def handle_save_z_ma(self, idx):
         # Safety check for the first two plotters
@@ -645,7 +645,7 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
         with open(path, 'w') as f:
             try:
                 f.write(z_matrix)
-                self.lineEdit.setText(f"Export successful: {os.path.basename(path)}")
+                self.lineEdit.setText(f"✅ Export successful: {os.path.basename(path)}")
             except Exception as e:
                 print(f"Error writing MOP-File: {e}")
 
@@ -653,7 +653,7 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
         path, _ = QFileDialog.getSaveFileName(None, "Save Image", "image", "Image (*.png)")
         if path:
             self.geo_plotters[idx].screenshot(path)
-            self.lineEdit.setText(f"image saved, {os.path.basename(path)}")
+            self.lineEdit.setText(f"✅ image saved, {os.path.basename(path)}")
 
     def handle_copy_image(self, idx):
         plotter = self.geo_plotters[idx]
@@ -681,10 +681,10 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
         
             # 5. Push the image to the system clipboard
             QtWidgets.QApplication.clipboard().setImage(q_image)
-            self.lineEdit.setText(f"3D View {idx} copied to clipboard")
+            self.lineEdit.setText(f"ℹ️ 3D View {idx} copied to clipboard")
         
         except Exception as e:
-            self.lineEdit.setText(f"Failed to copy image: {str(e)}", "error")
+            self.lineEdit.setText(f"❌ Failed to copy image: {str(e)}", "error")
 
     def handle_change_bgr(self, idx):
         plotter = self.geo_plotters[idx]
@@ -711,7 +711,6 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
         else:
             # no gradient
             plotter.set_background(color_bottom.name())
-        self.lineEdit.setText("background changed")
         plotter.render()
 
     @staticmethod
@@ -749,7 +748,7 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
             coords2 = self.data[1].atom_points[self.id[1]]
 
             if len(coords1) != len(coords2):
-                self.lineEdit.setText("Error: The two structures must have the same number of atoms for overlay.")
+                self.lineEdit.setText("❌ Error: The two structures must have the same number of atoms for overlay.")
                 return
             
             # 2. Center the coordinates by shifting their centroids to the origin
@@ -784,9 +783,9 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
                 lambda interactor, event: self.on_overlay_mouse_move(interactor.GetEventPosition())
             )
             plotter.render()
-            self.lineEdit.setText(f"Overlay created. Please align the yellow molecule manually. Press 'M' to move, 'R' to rotate\n(optionally select axes with 'X', 'Y', 'Z'). Then press 'Automapping' to finalize the mapping.")
+            self.lineEdit.setText(f"✅ Overlay created. Please align the yellow molecule manually. Press 'M' to move, 'R' to rotate\n(optionally select axes with 'X', 'Y', 'Z'). Then press 'Automapping' to finalize the mapping.")
         except Exception as e:
-            self.lineEdit.setText(f"Error during Overlay: {str(e)}")
+            self.lineEdit.setText(f"❌ Error during Overlay: {str(e)}")
 
     def find_mapping(self, coords_ref, coords_target, types_ref, types_target):
         """
@@ -813,7 +812,7 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
     def automapping_clicked(self):
         """Called when the user presses the 'Automapping' button."""
         if not hasattr(self, 'overlay_coords_2') or self.overlay_coords_2 is None:
-            self.lineEdit.setText("Error: Please press 'Overlay' first and align structures manually")
+            self.lineEdit.setText("❌ Error: Please press 'Overlay' first and align structures manually")
             return
             
         try:
@@ -849,15 +848,15 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
             
             # 4. Redraw the overlay view (plotter 3)
             #self.update_overlay_plotter()
-            self.lineEdit.setText("Automapping successfully applied!")
+            self.lineEdit.setText("✅ Automapping successfully applied!")
             
         except Exception as e:
-            self.lineEdit.setText(f"Error during Automapping: {str(e)}")
+            self.lineEdit.setText(f"❌ Error during Automapping: {str(e)}")
 
     def interpolate_ts_clicked(self):
         """Called when the user presses the 'Interpolate TS' button."""
         if not hasattr(self, 'overlay_coords_2') or self.overlay_coords_2 is None:
-            self.lineEdit.setText("Error: Please press 'Overlay' first and align structures manually")
+            self.lineEdit.setText("❌ Error: Please press 'Overlay' first and align structures manually")
             return
             
         try:
@@ -901,10 +900,10 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
             else:
                 char_text = "Symmetric TS (50:50 Ideal Midpoint)"
 
-            self.lineEdit.setText(f"TS generated: {char_text}")
+            self.lineEdit.setText(f"✅ TS generated: {char_text}")
             
         except Exception as e:
-            self.lineEdit.setText(f"Error during TS Interpolation: {str(e)}")
+            self.lineEdit.setText(f"❌ Error during TS Interpolation: {str(e)}")
 
     def keyPressEvent(self, event):
         key = event.key()
@@ -947,7 +946,7 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
             self.mouse_start_pos = None
             # Disable PyVista's default camera controls
             plotter.iren.interactor.SetInteractorStyle(None) 
-            self.lineEdit.setText("Overlay: Grab Mode (M). Drag mouse to move. Enter to apply.")
+            self.lineEdit.setText("ℹ️ Overlay: Grab Mode (M). Drag mouse to move. Enter to apply.")
             return
 
         elif key_text == 'r':
@@ -955,20 +954,20 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
             self.axis_lock = None
             self.mouse_start_pos = None
             plotter.iren.interactor.SetInteractorStyle(None)
-            self.lineEdit.setText("Overlay: Rotate Mode (D). Press X,Y,Z to lock axis. Drag mouse.")
+            self.lineEdit.setText("ℹ️ Overlay: Rotate Mode (D). Press X,Y,Z to lock axis. Drag mouse.")
             return
 
         # Axis locks, matching the main GUI
         if hasattr(self, 'transform_mode') and self.transform_mode in ['M', 'R']:
             if key == QtCore.Qt.Key_X:
                 self.axis_lock = 'X'
-                self.lineEdit.setText(f"Overlay: Locked to X-Axis")
+                self.lineEdit.setText(f"ℹ️ Overlay: Locked to X-Axis")
             elif key == QtCore.Qt.Key_Y:
                 self.axis_lock = 'Y'
-                self.lineEdit.setText(f"Overlay: Locked to Y-Axis")
+                self.lineEdit.setText(f"ℹ️ Overlay: Locked to Y-Axis")
             elif key == QtCore.Qt.Key_Z:
                 self.axis_lock = 'Z'
-                self.lineEdit.setText(f"Overlay: Locked to Z-Axis")
+                self.lineEdit.setText(f"ℹ️ Overlay: Locked to Z-Axis")
 
             # Confirm (Enter / Space) and commit the transformed points
             elif key in [QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter, QtCore.Qt.Key_Space]:
@@ -1061,7 +1060,7 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
         # Restore PyVista's default camera style (the mouse rotates the camera again)
 
         plotter.iren.interactor.SetInteractorStyle(vtk.vtkInteractorStyleTrackballCamera())
-        self.lineEdit.setText("Overlay transformed successfully. Ready for Automapping!")
+        self.lineEdit.setText("✅ Overlay transformed successfully. Ready for Automapping!")
         
         # Perform a complete redraw (rebuild the actor list cleanly)
         self.overlay_clicked()
@@ -1073,7 +1072,7 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
         
 
         plotter.iren.interactor.SetInteractorStyle(vtk.vtkInteractorStyleTrackballCamera())
-        self.lineEdit.setText("Transformation canceled.")
+        self.lineEdit.setText("ℹ️ Transformation canceled.")
         
         # Redraw the original state and discard the modified actor matrices
         self.overlay_clicked()

@@ -117,6 +117,61 @@ def parse_obd_file(file_path):
 
 def initialize_fragment_database():
     fragment_dict = {}
+
+    # --- Methyl (-CH3) [PM7 optimized] ---
+    methyl_pm7_types = [6, 1, 1, 1, 1]
+    methyl_pm7_points = [
+        [ 0.00000000,  0.00000000,  0.00000000],  # 0: C (anchor)
+        [ 1.08518168,  0.00000000,  0.00000000],  # 1: H
+        [-0.36177280,  1.02309377,  0.00000000],  # 2: H
+        [-0.36169143, -0.51149885, -0.88605383],  # 3: H (replacement H)
+        [-0.36175099, -0.51166379,  0.88595793]   # 4: H
+    ]
+    fragment_dict["Methyl (-CH3)"] = FragmentData(
+        name="CH3", 
+        anchor_idx=0, 
+        replace_vector_idx=3, 
+        atom_types=methyl_pm7_types, 
+        atom_points=methyl_pm7_points,
+        level='PM7',
+        comment="Methyl"
+    )
+    # --- Vinyl / Double Bond (-CH=CH2) ---
+    vinyl_types = [6, 6, 1, 1, 1, 1]
+    vinyl_points = [
+        [ 0.00000000,  0.00000000,  0.00000000],  # 0: C (anchor)
+        [ 1.32986054,  0.00000000,  0.00000000],  # 1: C (=C)
+        [-0.59885810,  0.89854641, 0.00000000],  # 2: H (replacement H)
+        [ 1.92824397,  0.89906237,  0.00000000],  # 3: H
+        [ 1.92852532, -0.89876843,  0.00000000],  # 4: H
+        [-0.59797426, -0.89934572,  0.00000000]   # 5: H
+    ]
+    fragment_dict["Vinyl (-CH=CH2)"] = FragmentData(
+        name="CH=CH2", 
+        anchor_idx=0, 
+        replace_vector_idx=2, 
+        atom_types=vinyl_types, 
+        atom_points=vinyl_points,
+        level='PM7',
+        comment="Double Bond"
+    )
+    # --- Alkyne (-CCH) ---
+    cch_types = [6, 6, 1, 1]
+    cch_points = [
+        [ 0.00000000,  0.00000000,  0.00000000],  # 0: C (anchor)
+        [ 1.20855427,  0.02000000,  0.0300000],  # 1: C (Dreifachbindung)
+        [-1.02889277,  0.00606711,  0.00000000],  # 2: H (replacement H)
+        [ 2.23744702,  0.00607300,  0.00000000]   # 3: H (Alkin-H)
+    ]
+    fragment_dict["Alkyne (-CCH)"] = FragmentData(
+        name="CCH", 
+        anchor_idx=0, 
+        replace_vector_idx=2, 
+        atom_types=cch_types, 
+        atom_points=cch_points,
+        level='PM7',
+        comment="Alkyne"
+    )
      # --- Carboxylic Acid (-COOH) ---
     cooh_types = [6, 8, 8, 1, 1]
     cooh_points = [
@@ -152,62 +207,6 @@ def initialize_fragment_database():
         level='PM7',
         comment="aldehyde group"
     )
-    # --- Alkyne (-CCH) ---
-    cch_types = [6, 6, 1, 1]
-    cch_points = [
-        [ 0.00000000,  0.00000000,  0.00000000],  # 0: C (anchor)
-        [ 1.20855427,  0.02000000,  0.0300000],  # 1: C (Dreifachbindung)
-        [-1.02889277,  0.00606711,  0.00000000],  # 2: H (replacement H)
-        [ 2.23744702,  0.00607300,  0.00000000]   # 3: H (Alkin-H)
-    ]
-    fragment_dict["Alkyne (-CCH)"] = FragmentData(
-        name="CCH", 
-        anchor_idx=0, 
-        replace_vector_idx=2, 
-        atom_types=cch_types, 
-        atom_points=cch_points,
-        level='PM7',
-        comment="Alkyne"
-    )
-        # --- Vinyl / Double Bond (-CH=CH2) ---
-    vinyl_types = [6, 6, 1, 1, 1, 1]
-    vinyl_points = [
-        [ 0.00000000,  0.00000000,  0.00000000],  # 0: C (anchor)
-        [ 1.32986054,  0.00000000,  0.00000000],  # 1: C (=C)
-        [-0.59885810,  0.89854641, 0.00000000],  # 2: H (replacement H)
-        [ 1.92824397,  0.89906237,  0.00000000],  # 3: H
-        [ 1.92852532, -0.89876843,  0.00000000],  # 4: H
-        [-0.59797426, -0.89934572,  0.00000000]   # 5: H
-    ]
-    fragment_dict["Vinyl (-CH=CH2)"] = FragmentData(
-        name="CH=CH2", 
-        anchor_idx=0, 
-        replace_vector_idx=2, 
-        atom_types=vinyl_types, 
-        atom_points=vinyl_points,
-        level='PM7',
-        comment="Double Bond"
-    )
-
-    # --- Methyl (-CH3) [PM7 optimized] ---
-    methyl_pm7_types = [6, 1, 1, 1, 1]
-    methyl_pm7_points = [
-        [ 0.00000000,  0.00000000,  0.00000000],  # 0: C (anchor)
-        [ 1.08518168,  0.00000000,  0.00000000],  # 1: H
-        [-0.36177280,  1.02309377,  0.00000000],  # 2: H
-        [-0.36169143, -0.51149885, -0.88605383],  # 3: H (replacement H)
-        [-0.36175099, -0.51166379,  0.88595793]   # 4: H
-    ]
-    fragment_dict["Methyl (-CH3)"] = FragmentData(
-        name="CH3", 
-        anchor_idx=0, 
-        replace_vector_idx=3, 
-        atom_types=methyl_pm7_types, 
-        atom_points=methyl_pm7_points,
-        level='PM7',
-        comment="Methyl"
-    )
-
     # --- Cyclohexane (Cyclohexyl-Rest) ---
     cyhex_types = [6, 6, 1, 6, 1, 1, 6, 1, 1, 6, 1, 1, 6, 1, 1, 1, 1, 1]
     cyhex_points = [

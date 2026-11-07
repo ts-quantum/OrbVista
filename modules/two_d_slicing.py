@@ -60,7 +60,7 @@ class ESPWorkerThread(QThread):
 
             # === Exit Point 2 ===
             if self._abort or self.isInterruptionRequested():
-                self.abort.emit("CubeWorker aborted cleanly before heavy ESP integration.")
+                self.abort.emit("⚠️ CubeWorker aborted cleanly before heavy ESP integration.")
                 return
             
             # 3. ESP-Calculation (Electronic Part)
@@ -70,7 +70,7 @@ class ESPWorkerThread(QThread):
 
             # === Exit Point 3 ===
             if self._abort or self.isInterruptionRequested():
-                print("CubeWorker aborted cleanly between electron and nuclear V-calculation.")
+                self.abort.emit("⚠️ CubeWorker aborted cleanly between electron and nuclear V-calculation.")
                 return
             
             # 4. ESP-Calculation (Nuclear Part)
@@ -90,7 +90,7 @@ class ESPWorkerThread(QThread):
             
             # === Exit Point 4 ===
             if self._abort or self.isInterruptionRequested():
-                self.abort.emit("CubeWorker aborted cleanly before returning data.")
+                self.abort.emit("⚠️ CubeWorker aborted cleanly before returning data.")
                 return
             
             # === FIX 2: NO RESHAPE, NO TRANSPOSE! ===
@@ -135,7 +135,8 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         }
         
         type_dict = {'nics':'nics', 'rho_cube':'rho','mo_cube':'mo','esp_cube':'esp'}
-        
+        self.progressBar.setVisible(False)
+        self.abort.setVisible(False)
         if self.mode == 'nics':
             # retrieve NICS Data from Main GUI
             self.tensor_list = tensor_list
@@ -172,6 +173,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
             #
             self.molden_target_dict = {'Electron Density':'rho', 'Molecular Orbital':'mo', 
                                    'Electrostatic Potential':'esp', 'Spin Density':'spin'}
+            self.molden_target_rev_dict = {v: k for k, v in self.molden_target_dict.items()}
             molden_target_list = list(self.molden_target_dict.keys())
             self.molden_target = 'rho'
             self.recalc_molden_grid.clicked.connect(self.recalc_grid_clicked)
@@ -233,8 +235,8 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         
         self.clip.valueChanged.connect(self.clip_changed)
         self.autoscale.toggled.connect(self.autoscale_toggled)
-        self.c_min.editingFinished.connect(self.c_min_changed)
-        self.c_max.editingFinished.connect(self.c_max_changed)
+        self.c_min.returnPressed.connect(self.c_min_changed)
+        self.c_max.returnPressed.connect(self.c_max_changed)
         
         # set default
         self.add_bd_plane.setAutoDefault(False)
@@ -281,7 +283,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
             QtCore.Qt.KeyboardModifier.NoModifier,
             interactor.GetKeySym() if interactor.GetKeySym() else ""
         )))
-        # Alternativer Weg: Direkt an das VTK-"MouseMoveEvent" koppeln
+        # directly connect to mouse event
         self.plotter.iren.add_observer("MouseMoveEvent", lambda interactor, 
             event: self._on_mouse_move(interactor))
 
@@ -348,6 +350,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         self.cmap_box.addItems(cmaps)
         self.cmap_box.setCurrentText(self.c_map)
         self.cmap_box.currentTextChanged.connect(self.cmap_changed)
+
 ##########################################################################
     def transfer_exit_clicked(self):
         self.accept()
@@ -486,9 +489,10 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
             
         elif target_mode == "esp":
             # Call your 1-second ThreadWorker here, or do a fast preview slice!
+            self.progressBar.setVisible(True)
+            self.abort.setVisible(True)
             self.progressBar.setRange(0, 0) 
             self.progressBar.setFormat("Generating ESP (Parallel)...")
-            
             self.cube_thread = ESPWorkerThread(self.molden_dict, self.grid_points, 
                     nx=nx, ny=ny, nz=nz)
             self.cube_thread.finished.connect(self.on_esp_success)
@@ -513,26 +517,34 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
             # Reset the Progress Bar UI smoothly
             self.progressBar.setRange(0, 100)
             self.progressBar.setValue(0)
-            self.progressBar.setFormat("terminated by user")
+            self.progressBar.setVisible(False)
+            self.abort.setVisible(False)
     def on_esp_abort(self, msg):
-        self.progressBar.setFormat(msg)
+        self.lineEdit.setText(msg)
 
     def on_esp_success(self, final_data):
         self.progressBar.setRange(0, 100)
         self.progressBar.setValue(100)
         self.grid_data = final_data
-        self.progressBar.setFormat(f"ESP Grid finished")
+        self.lineEdit.setText(f"✅ ESP Grid finished")
+        self.progressBar.setVisible(False)
+        self.abort.setVisible(False)
+        if hasattr(self, 'global_control_pts') and self.global_control_pts is not None:
+            self.plot_clicked()
     
     def on_esp_error(self, err_msg):
         self.progressBar.setRange(0, 100)
         self.progressBar.setValue(0)
-        QtWidgets.QMessageBox.critical(self, "Export Error", err_msg)
+        self.lineEdit.setText(f"❌ Export Error: {err_msg}")
+        self.progressBar.setVisible(False)
+        self.abort.setVisible(False)
     
     def recalc_grid_clicked(self):
         nx, ny, nz, pad = self.get_grid_values()
         self.grid_points = self.generate_molden_base_grid(self.molden_dict['mol'], nx, ny, nz, pad)
-        self.molden_target_changed(self.molden_target)
-        self.lineEdit.setText(f'New grid calculated: {nx} x {ny} x {nz}')
+        target = self.molden_target_rev_dict[self.molden_target]
+        self.molden_target_changed(target)
+        self.lineEdit.setText(f'✅ New grid calculated: {nx} x {ny} x {nz}')
 
     def on_mo_list_changed(self, tab):
         if self.molden_target == 'mo':
@@ -555,18 +567,21 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
             self.plot.setText('Plot ESP')
         elif self.type == 'spin':
             self.plot.setText('Plot Spin')
+        
         if self.type == 'esp':
             self.label_10.setVisible(True)
             self.clip.setVisible(True)
         else:
             self.label_10.setVisible(False)
             self.clip.setVisible(False)
+        
         self.scalar_title = self.title_dict[self.molden_target]
         self.ax_title = self.ax_title_dict[self.molden_target]
         nx, ny, nz, pad = self.get_grid_values()
         self.grid_data = self.compute_molden_values(self.molden_dict, self.molden_target, nx, ny, nz, pad)
-        if hasattr(self, 'global_control_pts') and self.global_control_pts is not None:
-            self.plot_clicked()
+        if self.molden_target in ['mo', 'spin', 'rho']:
+            if hasattr(self, 'global_control_pts') and self.global_control_pts is not None:
+                self.plot_clicked()
 
 ###########
     def show_geo_menu(self, pos):
@@ -585,13 +600,13 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         # 1. Define menu structure
 
         actions = {
-                "Save Image": self.handle_save_geo_image,
-                "Copy Image": self.handle_copy_geo_image,
-                "Change Background": self.handle_change_bgr,
-                "Export POV-Ray": self.export_povray,
-                "Export Blender": self.export_blender,
+                "📸 Save Image": self.handle_save_geo_image,
+                "👥 Copy Image": self.handle_copy_geo_image,
+                "🎨 Change Background": self.handle_change_bgr,
+                "🎬 Export to POV-Ray": self.export_povray,
+                "🎨 Export to Blender": self.export_blender,
             }
-        if self.mode == 'molden': actions["Export to Gaussian CUBE File"] = self.export_to_cube
+        if self.mode == 'molden': actions["📤 Export to Gaussian CUBE File"] = self.export_to_cube
 
         # 2. Dynamically add actions
         for label, func in actions.items():
@@ -627,7 +642,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         path, _ = QFileDialog.getSaveFileName(None, "Save Image", "image", "Image (*.png)")
         if path:
             self.plotter.screenshot(path)
-            self.lineEdit.setText(f"3D image saved, {os.path.basename(path)}")
+            self.lineEdit.setText(f"✅ 3D image saved, {os.path.basename(path)}")
 
     def handle_copy_geo_image(self, idx):
         plotter = self.plotter
@@ -655,10 +670,10 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         
             # 5. Push the image to the system clipboard
             QtWidgets.QApplication.clipboard().setImage(q_image)
-            self.lineEdit.setText(f"3D View (without axes) copied to clipboard")
+            self.lineEdit.setText(f"✅ 3D View (without axes) copied to clipboard")
         
         except Exception as e:
-            self.lineEdit.setText(f"Failed to copy image: {str(e)}", "error")
+            self.lineEdit.setText(f"❌ Failed to copy image: {str(e)}")
         
     def handle_change_bgr(self, idx):
            plotter = self.plotter
@@ -685,7 +700,6 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
            else:
                # no gradient
                plotter.set_background(color_bottom.name())
-           self.lineEdit.setText("background changed")
            plotter.render()
 
     def export_povray(self, idx):
@@ -716,7 +730,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
                 export_pov_header_mol(filename=path)
                 export_pov_mol(self.atm_points, self.atm_types, filename=path)
                 export_mol_only(filename=path, object_name=object)
-            self.lineEdit.setText(f"POV-Ray export successful: Created '{raw_name}.inc'")
+            self.lineEdit.setText(f"✅ POV-Ray export successful: Created '{raw_name}.inc'")
 
     def export_blender(self, idx):
         path, _ = QFileDialog.getSaveFileName(None, "Export Blender", "Blender", "Blender (*.glb)")
@@ -779,7 +793,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
             cb_pl.close()
 
             f_name = os.path.splitext(os.path.basename(path))[0]
-            self.lineEdit.setText(f"Blender Export successful: Created {f_name}.glb and {f_name}_cb.glb")
+            self.lineEdit.setText(f"✅ Blender Export successful: Created {f_name}.glb and {f_name}_cb.glb")
 
     def export_to_cube(self, idx):
         """
@@ -792,7 +806,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         if not path:
             return
 
-        self.lineEdit.setText(f"Initializing universal CUBE export pipeline to: {path}...")
+        self.lineEdit.setText(f"ℹ️ Initializing universal CUBE export pipeline to: {path}...")
 
         (nx, ny, nz) = self.grid_shape
 
@@ -859,10 +873,10 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
                     line_vals = aligned_flat_data[i:i+6]
                     f.write(" ".join(f"{v:13.5E}" for v in line_vals) + "\n")
             
-            self.lineEdit.setText("Universal Gaussian CUBE export completed successfully.")
-            
+            self.lineEdit.setText("✅ Universal Gaussian CUBE export successfully completed.")
+           
         except Exception as e:
-            self.lineEdit.setText(f"Error during CUBE export: {str(e)}")
+            self.lineEdit.setText(f"❌ Error during CUBE export: {str(e)}")
 
     def show_2d_menu(self, position):
         """
@@ -877,9 +891,9 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
 
         # 1. Defined menu structure (easy to extend)
         actions = {
-            "Save Image": self.handle_save_image,
-            "Copy Image": self.handle_copy_image,
-            "Change Background": self.handle_change_mpl_bgr,
+            "📸 Save Image": self.handle_save_image,
+            "👥 Copy Image": self.handle_copy_image,
+            "🎨 Change Background": self.handle_change_mpl_bgr,
         }
 
         # 2. Add actions dynamically
@@ -900,7 +914,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         path, _ = QFileDialog.getSaveFileName(None, "Save Image", "image", "Image (*.png)")
         if path:
             self.profile_canvases[0].axes.figure.savefig(path)
-            self.lineEdit.setText(f"2D Slice saved, {os.path.basename(path)}")
+            self.lineEdit.setText(f"✅ 2D Slice saved, {os.path.basename(path)}")
 
     def handle_copy_image(self, idx):
         canvas = self.profile_canvases[0]
@@ -911,7 +925,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         # In QImage umwandeln und in Clipboard laden
         image = QtGui.QImage.fromData(buffer.getvalue())
         QtWidgets.QApplication.clipboard().setImage(image)
-        self.lineEdit.setText(f"2D Slice copied to clipboard")
+        self.lineEdit.setText(f"ℹ️ 2D Slice copied to clipboard")
 
     def is_color_light(self, qcolor):
         # RGB-Werte (0-255) holen
@@ -973,9 +987,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         self._redraw_and_render()
     
     def on_atom_picked(self, mesh):  # select Atom for masking in geo_plotter
-        # === ABSOLUTER SICHERHEITS-RESET ===
-        # Sobald der Nutzer ein Atom neu anklickt, MUSS jeder alte 
-        # Verschiebemodus im Hintergrund sofort terminiert und genullt werden!
+        # reset all transformation modes
         self.transform_mode = None
         self.axis_lock = None
         self.mouse_start_pos = None
@@ -985,7 +997,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         # use true coordinates 
         picker = self.plotter.interactor.GetRenderWindow().GetInteractor().GetPicker()
         click_pos = np.array(picker.GetPickPosition())[:3]
-
+    
         # =====================================================================
         # DECOUPLED CONTROL POINT PICKING (pure selection toggle)
         # =====================================================================
@@ -1001,23 +1013,23 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
                 # TOGGLE LOGIC: if this exact point was already selected -> deselect it!
                 if getattr(self, 'active_control_point_idx', None) == closest_ctrl_idx:
                     self.active_control_point_idx = None
-                    # Falls noch ein Verschiebemodus aktiv war, auch den resetten
+                    # reset any active transformation mode
                     if getattr(self, 'transform_mode', None) == 'C':
                         self.transform_mode = None
                         self.axis_lock = None
-                    self.lineEdit.setText("Control Point deselected. Regular interaction active.")
+                    self.lineEdit.setText("ℹ️ Control Point deselected. Regular interaction active.")
                 
                 else:
                     # Activate the point or switch to another point
                     self.active_control_point_idx = closest_ctrl_idx
                     # We remember the starting positions in case the user drags immediately
                     self.initial_control_pts = np.copy(self.global_control_pts)
-                    self.lineEdit.setText(f"Control Point {closest_ctrl_idx + 1} focused. Press X, Y, Z for local axis lock or drag to move.")
+                    self.lineEdit.setText(f"ℹ️ Control Point {closest_ctrl_idx + 1} focused. Press X, Y, Z for local axis lock or drag to move.")
                 
                 # Plotter aktualisieren, damit die Farbe umschaltet
                 self._redraw_and_render(clear=True)
                 return # IMPORTANT: completely skip the molecule atom selection logic!
-
+        
         # get corresponding dataset
         all_coords = np.array(self.atm_points)
 
@@ -1055,7 +1067,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
             self.show_cntr_pts = True
         self._redraw_and_render()
 
-    def _redraw_and_render(self,reset=False, clear=True):
+    def _redraw_and_render(self, reset=False, clear=True):
 
         plotter = self.plotter
         if clear: plotter.clear_actors()
@@ -1072,8 +1084,6 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         for mesh, args in visual_objects:
             plotter.add_mesh(mesh, smooth_shading=True,reset_camera=reset, **args)
 
-
-        # === IN DEINER ZENTRALEN _redraw_and_render METHODE ===
         # If the global control points exist, redraw them
         if hasattr(self, 'global_control_pts') and self.global_control_pts is not None and self.show_cntr_pts:
             # We retrieve the currently selected index (fallback to -1 if nothing is selected)
@@ -1128,7 +1138,6 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         self.local_control_pts = None
         self.preview_plane_mesh = None
         self.fine_plane = None
-        self.scalar_title = None
         self.highlight_ids = []
         
         # If you use the control flag for the move mode:
@@ -1709,21 +1718,21 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
                 else:
                     self.initial_plane_mesh = None
                 self.mouse_start_pos = None
-                self.lineEdit.setText("Control Point 'C' Mode active")
-                self._redraw_and_render(clear=True)
+                self.lineEdit.setText("ℹ️ Control Point 'C' Mode active")
+                self._redraw_and_render(clear=True, reset=False)
                 #return # <--- DIESES RETURN RETTET DIE AUSWAHL! Es blockiert jegliches Durchrutschen nach unten.
 
         # 2. Toggle axis locking (only when a mode is active)
         elif self.transform_mode in ['C']:
             if key == QtCore.Qt.Key_X:
                 self.axis_lock = 'X'
-                self.lineEdit.setText(f"{self.transform_mode} Mode: Locked to X-Axis")
+                self.lineEdit.setText(f"ℹ️ {self.transform_mode} Mode: Locked to X-Axis")
             elif key == QtCore.Qt.Key_Y:
                 self.axis_lock = 'Y'
-                self.lineEdit.setText(f"{self.transform_mode} Mode: Locked to Y-Axis")
+                self.lineEdit.setText(f"ℹ️ {self.transform_mode} Mode: Locked to Y-Axis")
             elif key == QtCore.Qt.Key_Z:
                 self.axis_lock = 'Z'
-                self.lineEdit.setText(f"{self.transform_mode} Mode: Locked to Z-Axis")
+                self.lineEdit.setText(f"ℹ️ {self.transform_mode} Mode: Locked to Z-Axis")
                 
             # Confirm with Enter / Space (fix the transformation)
             elif key in [QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter, QtCore.Qt.Key_Space]:
@@ -1752,7 +1761,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
                     
                     # 4. Refresh the update (now the updated local_control_pts will be used during grid construction)
                     self._redraw_and_render(reset=False)
-                    self.lineEdit.setText("Plane orientation frozen. Ready for Plotting")
+                    self.lineEdit.setText("ℹ️ Plane orientation frozen. Ready for Plotting")
                     return # <--- Prevents the slip-through
                 
                 else:
@@ -1775,7 +1784,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
                     self.active_control_point_idx = None # Auswahl aufheben
                     self.preview_plane_mesh = self.initial_plane_mesh
                 
-                    self.lineEdit.setText("Plane editing canceled.")
+                    self.lineEdit.setText("ℹ️ Plane editing canceled.")
                     # Redraw the structure without camera centering
                     self._redraw_and_render(reset=False)
                 
@@ -1897,7 +1906,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
             self.preview_plane_mesh = pv.StructuredGrid(grid_x, grid_y, grid_z)
             
             # 7. REDRAW
-            self._redraw_and_render(clear=True)
+            self._redraw_and_render(clear=True, reset=False)
             return # MANDATORY: prevents the following molecule-move block from running!
  
         else:

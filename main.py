@@ -8,6 +8,7 @@ if platform.system() == "Darwin":
     if base_dir not in sys.path:
         sys.path.insert(0, base_dir)
     os.environ["QT_API"] = "pyside6"
+    os.environ["QT_LOGGING_RULES"] = "qt.qpa.mime.debug=false;*.debug=false"
 else: #Linux
     os.environ.update({
         "QT_QPA_PLATFORM": "xcb",
@@ -44,13 +45,12 @@ else: #Linux
     import psutil
 
 from PySide6 import QtWidgets, QtGui, QtCore
-from qtpy import uic
 from PySide6.QtWidgets import (QColorDialog, QMessageBox, QApplication, 
-            QFileDialog, QDialog, QMenu)
-from PySide6.QtGui import QColor, QCursor
-from PySide6.QtCore import QStringListModel, Qt, QItemSelectionModel, QPoint
+            QFileDialog, QDialog, QMenu, QWidgetAction, QLabel)
+from PySide6.QtGui import QColor, QCursor, QMouseEvent 
+from PySide6.QtCore import (QStringListModel, Qt, QItemSelectionModel, QPoint, QEvent,
+                             QThread, QCoreApplication, QPointF)
 from pyvistaqt import QtInteractor 
-from PySide6.QtCore import QThread
 
 import numpy as np
 
@@ -293,8 +293,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.actionNICS.setText("🧲 Nucleus Independent Chemical Shift")
         
         # Export & Production Pipelines
-        self.actionSave_Image.setText("📸 Save Image (Render)")
-        self.action_export_povray.setText("🎬 Export to Povray")
+        self.actionSave_Image.setText("📸 Save Image")
+        self.action_export_povray.setText("🎬 Export to POV-Ray")
         self.action_export_blender.setText("🎨 Export to Blender")
         self.action_export_Cube.setText("📤 Export Standard Cube")
         self.action_export_esp_cube.setText("📤 Export ESP Cube")
@@ -698,8 +698,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         ray_dir_norm = ray_dir / np.linalg.norm(ray_dir)
         
         # Identify if a transparent orbital mesh was hit by the raycast
+        is_orbital_hit = False
         is_orbital_hit = (picked_actor is not None and getattr(picked_actor, "_orbital_index", None) is not None)
-        
+
         # If click hit empty space or an orbital, project fallback 3D coordinates onto the focal plane
         if np.all(world_pos == 0.0) or is_orbital_hit:
             cam_dir = focal_point - camera_pos
@@ -737,19 +738,42 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 
         # Initialize flat context menu with elegant custom dark layout styling
         menu = QMenu(self)
+        bgr_color = "#19135B"
+        bgr_sel_color = "#3b82f6"
+        sol_color = "#3b82f6"
+        sep_color = "#3b82f6"
+        txt_color = "#f1f3f7"
         menu.setStyleSheet(
-            "QMenu { background-color: #19135B; color: white; border: 1px solid #3b82f6; font-weight: bold; } "
-            "QMenu::item:selected { background-color: #3b82f6; color: white; }"
-            "QMenu::separator { height: 2px; background-color: #3b82f6; margin: 4px; }"
+            f"QMenu {{ background-color: {bgr_color}; color: {txt_color}; border: 1px solid {sol_color}; font-weight: bold; }} "
+            f"QMenu::item:selected {{ background-color: {bgr_sel_color}; color: {txt_color}; }}"
+            f"QMenu::separator {{ height: 2px; background-color: {sep_color}; margin: 4px; }}"
         )
+
+        def add_custom_section(title_text):
+            # Menu Separator
+            # create a widget action to embed a real, fully styleable QLabel
+            section_action = QWidgetAction(menu)
+            label = QLabel(title_text)
+        
+            # This CSS maps exactly your desired look: background, padding and color
+            bcolor = "#5346c9"
+            tcolor = "#f4f5f7"
+            sep_color = "#3b82f6"
+            label.setStyleSheet(
+                f"background-color: {bcolor}; color: {tcolor}; padding: 6px 12px; "
+                "font-size: 11px; font-weight: bold; text-transform: uppercase; "
+                f"border-bottom: 1px solid {sep_color};"
+            )
+        
+            section_action.setDefaultWidget(label)
+            menu.addAction(section_action)
 
         has_actions = False
         action_map = {}
         
         # SECTION 1: Orbital properties (Injected if an orbital layer is pierced)
         if is_orbital_hit:
-            menu.addSection(f" ")
-            action_map[menu.addAction("🔮 Change Orbital Color / Opacity")] = lambda: self._change_orbital_color(picked_actor)
+            action_map[menu.addAction("🔮 Change Orbital Color")] = lambda: self._change_orbital_color(picked_actor)
             has_actions = True
             
         # SECTION 2: Atom actions (Injected if an atom center is detected near the projection ray)
@@ -758,118 +782,122 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 menu.addSeparator()  # Add boundary line separating sections
             self.highlight_ids = [picked_atom_idx]
             
-            menu.addSection(f" ")
-            action_map[menu.addAction(f"➕⚛️ Add Atom to this center ({self.atom_box.currentText()})")] = self.add_atom_clicked
+            add_custom_section("✏️ Molecule Editor")
+            action_map[menu.addAction(f"➕⚛️ Add Atom to this Center ({self.atom_box.currentText()})")] = self.add_atom_clicked
             
             action_map[menu.addAction(f"➕📦 Add Group here ({self.frag_box.currentText()})")] = self.add_group_clicked
-            action_map[menu.addAction(f"🔄📦 Replace with Fragment ({self.frag_box.currentText()})")] = self.repl_frag_clicked
+            action_map[menu.addAction(f"🔄📦 Replace Atom with Fragment ({self.frag_box.currentText()})")] = self.repl_frag_clicked
 
-            if self.copied_fragment is not None:
-                menu.addSection(f"test ")
-                action_map[menu.addAction(f"➕📋 Add Copied Fragment ({self.copied_fragment.name})")] = lambda: self.add_group_clicked(paste=True)
-                action_map[menu.addAction(f"🔄📋 Replace with Copied Fragment ({self.copied_fragment.name})")] = lambda: self.repl_frag_clicked(paste=True)
-                action_map[menu.addAction(f"🗑️❌ Remove Copied Fragment ({self.copied_fragment.name}) from Clipboard")] = lambda: self._remove_copied_fragment()
-                menu.addSection(f" ")
-                
             action_map[menu.addAction(f"🔄⚛️ Change & Adapt Bond to ({self.atom_box.currentText()})")] = self.change_atom_clicked
             action_map[menu.addAction(f"🏷️⚛️ Change Element Type Only to ({self.atom_box.currentText()})")] = self.change_atom_type_only
             action_map[menu.addAction("🗑️❌ Delete this Atom")] = self.delete_atom_clicked
+            
+            if self.copied_fragment is not None:
+                add_custom_section("📋 Clipboard")
+                action_map[menu.addAction(f"➕📋 Add Fragment from Clipboard ({self.copied_fragment.name})")] = lambda: self.add_group_clicked(paste=True)
+                action_map[menu.addAction(f"🔄📋 Replace Atom with Fragment from Clipboard ({self.copied_fragment.name})")] = lambda: self.repl_frag_clicked(paste=True)
+                action_map[menu.addAction(f"🗑️❌ Remove Fragment from Clipboard ({self.copied_fragment.name}) from Clipboard")] = lambda: self._remove_copied_fragment()
+                
             has_actions = True
             
         # SECTION 3: Empty space fallback environment options
         if not has_actions and not is_copy:
             action_map[menu.addAction("🎨 Change Background Color")] = self._change_background_color
             self.highlight_ids = []
-            menu.addSection(" ")
+            add_custom_section("✏️ Molecule Editor")
             action_map[menu.addAction(f"✨⚛️ Spawn Atom at Click Position ({self.atom_box.currentText()})")] = lambda: self._spawn_atom_at_coordinates(world_pos, self.atom_box.currentText())
             
             template = self.fragment_dict.get(self.frag_box.currentText())
             action_map[menu.addAction(f"✨📦 Spawn Group at Click Position ({self.frag_box.currentText()})")] = lambda: self._spawn_group_at_coordinates(world_pos, template)
             
             if self.copied_fragment is not None:
-                menu.addSection(" ")
-                action_map[menu.addAction(f"✨📋 Paste Copied Fragment at Click Position ({self.copied_fragment.name}-H)")] = lambda: self._spawn_group_at_coordinates(world_pos, self.copied_fragment)
-                action_map[menu.addAction(f"🗑️❌ Remove Copied Fragment ({self.copied_fragment.name}-H) from Clipboard")] = lambda: self._remove_copied_fragment()
+                add_custom_section("📋 Clipboard")
+                action_map[menu.addAction(f"✨📋 Paste Fragment at Click Position ({self.copied_fragment.name}-H)")] = lambda: self._spawn_group_at_coordinates(world_pos, self.copied_fragment)
+                action_map[menu.addAction(f"🗑️❌ Remove Fragment ({self.copied_fragment.name}-H) from Clipboard")] = lambda: self._remove_copied_fragment()
 
         ##### SECTION 4: Copy Group Action (Injected if a valid copy state is detected)
         #### only active if two atoms are highlighted in rosa and at least one atom is highlighted in yellow
-        
-        from PySide6.QtWidgets import QWidgetAction, QLabel
-        def add_custom_section(title_text):
-            # We create a widget action to embed a real, fully styleable QLabel
-            section_action = QWidgetAction(menu)
-            label = QLabel(title_text)
-    
-            # This CSS maps exactly your desired look: background, padding and color
-            bcolor = "#5346c9"
-            color = "#f4f5f7"
-            label.setStyleSheet(
-                f"background-color: {bcolor}; color: {color}; padding: 6px 12px; "
-                "font-size: 11px; font-weight: bold; text-transform: uppercase; "
-                "border-bottom: 1px solid #3b82f6;"
-            )
-            
-            section_action.setDefaultWidget(label)
-            menu.addAction(section_action)
-        
         if is_copy:
-            add_custom_section("📋 Clipboard")
+            add_custom_section("📋 Clipboard Option:")
             action_map[menu.addAction("📑 Copy Group")] = lambda: self._copy_group(yellow, rosa)
 
-
-        # Execute menu modally at current screen cursor positions
+                # Execute menu modally at current screen cursor positions
         selected_action = menu.exec(QCursor.pos())      
         
         # Map out and fire corresponding dynamic callback from the dictionary
         if selected_action in action_map:
             action_map[selected_action]()
             
-        # --- THE CRITICAL FOCUS & INPUT UNBLOCKING CHAIN ---
-        # 1. Force the internal VTK state machine to exit any active dolly operations immediately
+        # =====================================================================
+        # QT-VTK HYBRID UNBLOCKING ENGINE
+        # =====================================================================
+        # 1. Force Qt to process all lingering window and menu events immediately.
+        QCoreApplication.processEvents()
+        
+        # 2. Force the internal VTK state machine to drop any active interaction modes
         if hasattr(self.plotter.iren, 'RightButtonReleaseEvent'):
             self.plotter.iren.RightButtonReleaseEvent()
     
         iren_style = self.plotter.iren.get_interactor_style()
         if iren_style is not None:
-            if hasattr(iren_style, 'EndDolly'):
-                iren_style.EndDolly()
-            if hasattr(iren_style, 'EndInteraction'):
-                iren_style.EndInteraction()
-                
-        # 2. Update time-stamps to clear anti-prell locks
+            if hasattr(iren_style, 'EndDolly'): iren_style.EndDolly()
+            if hasattr(iren_style, 'EndInteraction'): iren_style.EndInteraction()
+
+        # 3. FIX: Fetch the TRUE underlying Qt QWidget wrapper instead of the pure C++ Iren!
+        # PyVista stores the actual interactive QWidget canvas inside 'self.plotter.app_window' 
+        # or as the direct parent of the interactor pipeline.
+        qt_interactor_widget = None
+        if hasattr(self.plotter, 'app_window'):
+            qt_interactor_widget = self.plotter.app_window
+        elif hasattr(self.plotter, 'iren') and hasattr(self.plotter.iren, 'GetContainerId'):
+            # Fallback wrapper check for native VTK container bindings
+            qt_interactor_widget = self.plotter.render_window.GetInteractor()
+
+        # If those attributes differ in your pyvista setup, 'self.plotter' itself acts as the QWidget container
+        if qt_interactor_widget is None:
+            qt_interactor_widget = self.plotter
+
+        # Now sendEvent succeeds perfectly because 'qt_interactor_widget' inherits from QObject!
+        if qt_interactor_widget is not None:
+            fake_enter = QEvent(QEvent.Type.Enter)
+            QCoreApplication.sendEvent(qt_interactor_widget, fake_enter)
+            
+            fake_focus = QEvent(QEvent.Type.FocusIn)
+            QCoreApplication.sendEvent(qt_interactor_widget, fake_focus)
+
+        # 4. Update timestamps to clear anti-prell locks
         self._menu_closed_timestamp = time.time()
         
-        # 3. Re-initialize and sync the core VTK interactor pipeline
+        # 5. Re-initialize and sync the core VTK interactor pipeline
         self.plotter.iren.initialize()
         if hasattr(self.plotter.iren, 'InvokeEvent'):
             self.plotter.iren.InvokeEvent("MouseMoveEvent")
             
-        # 4. Force OS window handles to release focus constraints back to main process
+        # 6. Force OS window handles to release focus constraints back to main process
         if hasattr(self.plotter.iren, 'ForceFocus'):
             self.plotter.iren.ForceFocus()
             
         self.activateWindow()
         self.plotter.setFocus()
         
-        # =====================================================================
-        # ULTIMATE UNLOCK FIX: FAKE MOUSE RELEASE SIGNAL TO THE INTERACTOR
-        # =====================================================================
-        # If the widget hoards an active pointer capture state after menu dismissals,
-        # we forcefully inject a native QMouseEvent template to signal a clean button release.
-        # This untangles PySide6's input state machine without triggering unintended picks!
-        if hasattr(self.plotter.iren, 'mouseReleaseEvent'):
-            from PySide6.QtGui import QMouseEvent
-            from PySide6.QtCore import QEvent, Qt
+        # 7. Final release signal injection to prevent sticky mouse buttons using the clean widget
+        if qt_interactor_widget is not None and hasattr(qt_interactor_widget, 'mouseReleaseEvent'):
+            # Safe conversion to floating point positions required by PySide6/Qt6
+            local_pos = QPointF(float(click_pos[0]), float(click_pos[1]))
+            global_pos = QPointF(QCursor.pos().x(), QCursor.pos().y())
+            
+            # Modern PySide6 signature explicitly separating local and global pointers
             fake_release = QMouseEvent(
                 QEvent.Type.MouseButtonRelease,
-                QPoint(int(click_pos[0]), int(click_pos[1])),
+                local_pos,
+                global_pos,
                 Qt.MouseButton.RightButton,
                 Qt.MouseButton.RightButton,
                 Qt.KeyboardModifier.NoModifier
             )
-            self.plotter.iren.mouseReleaseEvent(fake_release)
+            qt_interactor_widget.mouseReleaseEvent(fake_release)
             
-        # Execute clean screen buffer redraw
+        # Trigger an immediate graphical update pass
         self.plotter.render()
 
     def _open_color_dialog(self, initial_color, title, target_type, actor=None):
@@ -960,21 +988,21 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         clean_yellow = [int(idx) for idx in yellow]
         clean_rosa = [int(idx) for idx in rosa]
         
-        print(f"Generating dynamic template from group: yellow={clean_yellow}, rosa={clean_rosa}")
+        self.lineEdit.setText(f"ℹ️ Generating dynamic template from group: yellow={clean_yellow}, rosa={clean_rosa}")
         
         # 1. Identify the anchor (overlap) and the master molecule's replacement target (only rosa)
         anchor_set = set(clean_yellow).intersection(set(clean_rosa))
         if not anchor_set:
-            print("❌ Error: No anchor atom found in the overlap of yellow and rosa!")
+            self.lineEdit.setText("❌ Error: No anchor atom found in the overlap of yellow and rosa!")
             return
         anchor_old_idx = list(anchor_set)[0]
         
         repl_set = set(clean_rosa).difference(set(clean_yellow))
         if not repl_set:
-            print("❌ Error: No replacement target atom found in rosa!")
+            self.lineEdit.setText("❌ Error: No replacement target atom found in rosa!")
             return
         repl_target_old_idx = list(repl_set)[0]
-
+        
         # FIX B: Identify the active animation/trajectory frame index currently viewed in the UI.
         # Fallback to 0 if your GUI object holds a single system blueprint.
         f_idx = self.id
@@ -1019,9 +1047,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             # Recalculate and update the dynamic coordinates array in-place
             new_repl_pos = pos_anchor + normalized_vector
             copy_points[repl_idx] = new_repl_pos.tolist()
-            print(f"📐 Geometry Engine: Rescaled virtual hydrogen bond distance from {current_distance:.3f} Å to {target_bond_length:.2f} Å.")
+            self.lineEdit.setText(f"ℹ️ Geometry Engine: Rescaled virtual hydrogen bond distance from {current_distance:.3f} Å to {target_bond_length:.2f} Å.")
         else:
-            print("⚠️ Warning: Anchor and Replacement atoms occupy identical spatial coordinates. Distance scaling skipped.")
+            self.lineEdit.setText("⚠️ Warning: Anchor and Replacement atoms occupy identical spatial coordinates. Distance scaling skipped.")
 
         # Extract fragment chemical formula string excluding the virtual vector guide element
         frag_types = np.delete(copy_types, repl_idx)
@@ -1041,18 +1069,14 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.copied_fragment = dynamic_fragment  # Store the name for potential paste operations
 
         self.remove_highlighted_atoms()  # Trigger the double-click event to refresh the UI and highlight the new fragment
-        
-        # 7. ROUTE DIRECTLY INTO YOUR FRAGMENT INSERTER ENGINE
-        # self.insert_fragment_at_atom(dynamic_fragment, target_atom_idx=repl_target_old_idx)
 
     def _remove_copied_fragment(self):
         if self.copied_fragment is not None:
-            print(f"Removing copied fragment: {self.copied_fragment.name}")
+            self.lineEdit.setText(f"ℹ️ Removing copied fragment: {self.copied_fragment.name}")
             self.copied_fragment = None
             self.remove_highlighted_atoms()  # Refresh the UI to clear highlights
         else:
-            print("No copied fragment to remove.")
-
+            self.lineEdit.setText("ℹ️ No Fragment to remove.")
 # end color change by right click
 
 ##### Mpl 2D Rightclick Menu ####
@@ -1101,9 +1125,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             
             # Use the descriptive string for your status line feedback
             if plot_type == "energy":
-                self.lineEdit.setText(f"Energy profile saved, {os.path.basename(path)}")
+                self.lineEdit.setText(f"✅ Energy profile saved, {os.path.basename(path)}")
             elif plot_type == "ir":
-                self.lineEdit.setText(f"IR Spectrum saved, {os.path.basename(path)}")
+                self.lineEdit.setText(f"✅ IR Spectrum saved, {os.path.basename(path)}")
 
     def handle_copy_image(self, canvas, plot_type):
         # save the figure to a bytes buffer in PNG format
@@ -1114,9 +1138,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         image = QtGui.QImage.fromData(buffer.getvalue())
         QtWidgets.QApplication.clipboard().setImage(image)
         if plot_type == "energy":
-            self.lineEdit.setText(f"Energy profile image copied to clipboard")
+            self.lineEdit.setText(f"✅ Energy profile image copied to clipboard")
         elif plot_type == "ir":
-            self.lineEdit.setText(f"IR Spectrum image copied to clipboard")
+            self.lineEdit.setText(f"✅ IR Spectrum image copied to clipboard")
 
     def handle_save_data(self, canvas, plot_type):
         # Suggest a dynamic filename based on the dataset
@@ -1143,9 +1167,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                         else:
                             f.write(f"{i:6d}\t{'None':>18}\n")
                             
-                    self.lineEdit.setText(f"Energy profile saved to: {os.path.basename(path)}")
+                    self.lineEdit.setText(f"✅ Energy profile saved to: {os.path.basename(path)}")
                 except Exception as e:
-                    print(f"Error writing energy profile: {e}")
+                    self.lineEdit.setText(f"❌ Error writing energy profile: {e}")
 
         elif plot_type == 'ir': # FTIR Spectrum
             x, y, x_mode, y_mode, gamma, w_gauss = self.ir_dialog.get_ftir_data()
@@ -1166,9 +1190,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                     for i in range(len(x)):
                         f.write(f"{x[i]:15.4f}\t{y[i]:18.6f}\n")
                         
-                    self.lineEdit.setText(f"FTIR Spectrum saved to: {os.path.basename(path)}")
+                    self.lineEdit.setText(f"✅ FTIR Spectrum saved to: {os.path.basename(path)}")
                 except Exception as e:
-                    print(f"Error writing FTIR spectrum: {e}")
+                    self.lineEdit.setText(f"❌ Error writing FTIR spectrum: {e}")
 
     def handle_copy_data(self, canvas, plot_type):
         if plot_type == 'energy': # Energy Profile
@@ -1183,7 +1207,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                     
             output = "\n".join(lines)
             pyperclip.copy(output)
-            self.lineEdit.setText(f"{self.data_.name} profile copied to clipboard")
+            self.lineEdit.setText(f"ℹ️ {self.data_.name} profile copied to clipboard")
             
         elif plot_type == 'ir': # FTIR Spectrum
             x, y, x_mode, y_mode, gamma, w_gauss = self.ir_dialog.get_ftir_data()
@@ -1207,7 +1231,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 
             output = "\n".join(lines)
             pyperclip.copy(output)
-            self.lineEdit.setText(f"FTIR Spectrum {self.data_.name} copied to clipboard")
+            self.lineEdit.setText(f"ℹ️ FTIR Spectrum {self.data_.name} copied to clipboard")
 
     def handle_change_bgr(self, canvas, plot_type):
         color = QColorDialog.getColor(QColor("white"), self, "Select color")
@@ -1266,7 +1290,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                         line.set_color(color.name())
             
             canvas.draw()
-            self.lineEdit.setText("Plot line color updated successfully.")
+            self.lineEdit.setText("✅ Plot line color successfully updated.")
 
 ### Analysis ###
 ###### 2D Slicing ######
@@ -1481,7 +1505,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         files, _ = QtWidgets.QFileDialog.getOpenFileNames(self, "Load QC Output", "", filters)
         
         if files:
-            self.lineEdit.setText("Log file parser started ... ")
+            self.lineEdit.setText("ℹ️ Log file parser started ... ")
             current = self.list_model.stringList()
             failed_files = []
             last_successful_key = None
@@ -1955,39 +1979,39 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 self.set_file_focus(current[-1])
 
     def remove_item(self,index): # double click on file in "file_view"
-            if not index.isValid():
-                return
-            item_name= index.data()
-            if self.data_.name == item_name:
-                self.highlight_ids = []
-                self.rosa_highlight_ids = []
-                self.freq_model.setStringList([]) # empty frequency list
-                self.mo_list_model.setStringList([]) # empty MO list
-                self.mo_list_beta_model.setStringList([]) # empty MO list
-                self.input_v_min.setText("")
-                self.input_v_max.setText("")
-                # 1. 3D-Plotter (Atome) leeren
-                self.plotter.clear_actors()
-                
-                # 2. empty the 2D profile canvas (energy profile or IR spectrum)
-                self.profile_canvases[0].axes.clear()
-                self.profile_canvases[0].draw()
-                #close potentially open IR Spec Dialog
-                if self.ir_dialog is not None:
-                    try:
-                        self.ir_dialog.close() # Schließt das Fenster und triggert das Löschen
-                    except RuntimeError:
-                        pass # Falls es bereits im Hintergrund gelöscht wurde
-                    self.ir_dialog = None
-                
-                # 3. Reset the GUI labels and input fields
-                self.label.setText("No selection")
-                self.lineEdit.setText("")
-                self.data_ = []
-                self.id = []
-            if item_name in self.dataset_dict:
-                del self.dataset_dict[item_name]
-            self.file_view.model().removeRow(index.row())
+        if not index.isValid():
+            return
+        item_name= index.data()
+        if self.data_.name == item_name:
+            self.highlight_ids = []
+            self.rosa_highlight_ids = []
+            self.freq_model.setStringList([]) # empty frequency list
+            self.mo_list_model.setStringList([]) # empty MO list
+            self.mo_list_beta_model.setStringList([]) # empty MO list
+            self.input_v_min.setText("")
+            self.input_v_max.setText("")
+            # 1. 3D-Plotter (Atome) leeren
+            self.plotter.clear_actors()
+            
+            # 2. empty the 2D profile canvas (energy profile or IR spectrum)
+            self.profile_canvases[0].axes.clear()
+            self.profile_canvases[0].draw()
+            #close potentially open IR Spec Dialog
+            if self.ir_dialog is not None:
+                try:
+                    self.ir_dialog.close() # Schließt das Fenster und triggert das Löschen
+                except RuntimeError:
+                    pass # Falls es bereits im Hintergrund gelöscht wurde
+                self.ir_dialog = None
+            
+            # 3. Reset the GUI labels and input fields
+            self.label.setText("No selection")
+            self.lineEdit.setText("")
+            self.data_ = []
+            self.id = []
+        if item_name in self.dataset_dict:
+            del self.dataset_dict[item_name]
+        self.file_view.model().removeRow(index.row())
 
     def is_color_light(self, qcolor):
         # Retrieve RGB values (0-255)
@@ -2002,7 +2026,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         """Verhindert, dass Python auf ein bereits gelöschtes C++-Objekt verweist."""
         self.ir_dialog = None
 
-    def file_select(self):
+    def rest_file_select(self):
         self.highlight_ids = []
         self.rosa_highlight_ids = []
         self.freq_model.setStringList([]) # reset frequency list
@@ -2044,9 +2068,13 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.ir_dialog = None
 
         self.fine_plane = self.scalar_title = self.min = self.max = None
- 
+
+    def file_select(self):
+        self.rest_file_select()
+
         selection = self.file_view.selectionModel().selectedIndexes()
-        
+        if len(selection) == 0: return
+
         # two files selected: check if they are a valid cube pair (dens + esp)
         if len(selection) == 2:
             items = [index.data() for index in selection]
@@ -2100,14 +2128,14 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.id = 0
             self.init(self.data_)
             self.plot_picked(self.data_, 0)
-            self.lineEdit.setText(f"Trajectory '{self.data_.name}' loaded: Found {len(self.data_.energies)} optimization steps.")
+            self.lineEdit.setText(f"✅ Trajectory '{self.data_.name}' loaded: Found {len(self.data_.energies)} optimization steps.")
             self.stackedWidget.setCurrentIndex(0)
         # Case 1b: XYZ File
         if self.data_.type in {'xyz', 'new', 'new_unsaved'}:
             self.id = 0
             self.init(self.data_)
             self.plot_picked(self.data_, 0)
-            self.lineEdit.setText(f"Molecular geometry '{self.data_.name}' loaded successfully from XYZ file.")
+            self.lineEdit.setText(f"✅ Molecular geometry '{self.data_.name}' successfully loaded from XYZ file.")
             self.stackedWidget.setCurrentIndex(0)
 
         # Case 2: Frequency File
@@ -2121,9 +2149,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.id = 0
             self.init(self.data_)
             self.plot_picked(self.data_, 0)
-            self.lineEdit.setText(f"Vibrational data '{self.data_.name}' loaded successfully.")
+            self.lineEdit.setText(f"✅ Vibrational data '{self.data_.name}' successfully loaded.")
 
-            # In both cases, we automatically populate your 'Select Freq' list in the interface!
+            # In both cases, automatically populate 'Select Freq' list in the interface!
             f_list = []
             for i, f in enumerate(freq):
                 inst = intensities[i] if i < len(intensities) else 0.0
@@ -2134,16 +2162,15 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             # IR Spec.     
             self.ftir_line_color = "#FF2600EA" # reset
             # Create and launch the separate, safe IR window 
-            # We pass references to your existing menus and pick-handlers!
+            # pass references to your existing menus and pick-handlers!
             self.ir_dialog = IRSpecDialog(
                 parent=self, 
                 data_object=self.data_, 
                 context_menu_handler=self.show_2d_menu, 
                 pick_handler=self.on_step_picked
             )
-        
-            # Registriere ein Lambda-Event, das die Variable wieder auf None setzt,
-            # falls der Nutzer das Fenster manuell über das "X" schließt
+
+            # Event if user closes Dialog 'X'
             self.ir_dialog.destroyed.connect(self._reset_dialog_variable)
         
             # Open as non-modal window so the user can look at both 3D view and spectrum!
@@ -2159,7 +2186,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.id = 0
             self.init(self.data_)
             self.plot_picked(self.data_, 0)
-            self.lineEdit.setText(f"NICS data '{self.data_.name}' loaded successfully.")
+            self.lineEdit.setText(f"✅ NICS data '{self.data_.name}' successfully loaded.")
             self.stackedWidget.setCurrentIndex(0)
 
         # Case 4: Cube Files (MO, Density, ESP, GPAW)
@@ -2167,7 +2194,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.id = 0
             self.init(self.data_)
             self.plot_picked(self.data_, 0)
-            self.lineEdit.setText(f"CUBE file '{self.data_.name}' ({self.data_.type}) loaded successfully.")
+            self.lineEdit.setText(f"✅ CUBE file '{self.data_.name}' ({self.data_.type}) successfully loaded.")
             self.stackedWidget.setCurrentIndex(0)
 
         # Case 5: molden or fchk files
@@ -2175,7 +2202,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.id = 0
             self.init(self.data_)
             self.plot_picked(self.data_, 0)
-            self.lineEdit.setText(f"MOLDEN/FCHK File '{self.data_.name}' loaded successfully.")
+            self.lineEdit.setText(f"✅ MOLDEN/FCHK File '{self.data_.name}' successfully loaded.")
 
             is_unrestricted = isinstance(self.data_.mo_energy[0],(list, tuple, np.ndarray))
             if is_unrestricted:  # UKS/UHF
@@ -2247,7 +2274,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         # 5. Execute the action when "Copy" is selected
         if action == copy_xyz_action:
             pyperclip.copy(full_xyz_string)
-            self.lineEdit.setText(f"Last Step of {temp_data.name} copy as xyz to clipboard")
+            self.lineEdit.setText(f"ℹ️ Last Step of {temp_data.name} copy as xyz to clipboard")
         elif action == copy_zma_action:
             z_mat = xyz_to_mopac_zmat(full_xyz_string, header=False)
             if isinstance(z_mat, list):
@@ -2255,7 +2282,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             else:
                 z_mat_string = z_mat
             pyperclip.copy(z_mat_string)
-            self.lineEdit.setText(f"Last Step of {temp_data.name} copy as Z-Matrix to clipboard")
+            self.lineEdit.setText(f"ℹ️ Last Step of {temp_data.name} copy as Z-Matrix to clipboard")
         elif action == dublicate_data_action:
             new_dataset = copy.deepcopy(temp_data)
             new_name = self.create_new_name(base_name=temp_data.name, spacer=" copy ")
@@ -2394,8 +2421,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                     plotter.add_mesh(mesh, smooth_shading=True, **args)
             plotter.render()
         except Exception as e:
-            print(e)
-
+            self.lineEdit.setText(f"❌ Error {e}")
+            
     def energy_profile(self,x,y,tab=0):
         ax = self.profile_canvases[tab].axes 
         canvas = self.profile_canvases[tab]
@@ -2406,7 +2433,6 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         current_qcolor = QColor.fromRgbF(*bg_color_rgba)
         text_color = "black" if self.is_color_light(current_qcolor) else "white"
         ax.yaxis.get_offset_text().set_color(text_color)
-
         self.profile_canvases[tab].draw()
 
     def update_point(self, x, y, tab=0):
@@ -2519,8 +2545,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                     at_num = self.data_.atom_types[j][i]
                     symbol = Z_TO_SYMBOL.get(at_num, "X") 
                     f.write(f"{symbol:2} {atom_coord[0]:12.8f} {atom_coord[1]:12.8f} {atom_coord[2]:12.8f}\n")
+            self.lineEdit.setText(f"✅ Saved Frame {self.id} ({self.data_.name}) ➔ {os.path.basename(path)}")
         except Exception as e:
-            self.lineEdit.setText(f"Error During XYZ File Export: {e}")
+            self.lineEdit.setText(f"❌ Error During XYZ File Export: {e}")
 
     def save_mopac_clicked(self):
         if self.data_ is None: return
@@ -2568,8 +2595,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             z_matrix = xyz_to_mopac_zmat(xyz_string)
             with open(path, 'w') as f:
                 f.write(z_matrix)
+            self.lineEdit.setText(f"✅ Saved Frame {self.id} ({self.data_.name}) ➔ {os.path.basename(path)}")
         except Exception as e:
-                self.lineEdit.setText(f"Error During Z-Matrix Export: {e}")
+                self.lineEdit.setText(f"❌ Error During Z-Matrix Export: {e}")
 
 #### Save and Load Session
     def save_session(self):
@@ -2610,9 +2638,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         try:
             with open(path, 'wb') as f:
                 pickle.dump(session_data, f, protocol=pickle.HIGHEST_PROTOCOL)
-            self.lineEdit.setText(f"Session successfully saved to: {os.path.basename(path)}")
+            self.lineEdit.setText(f"✅ Session successfully saved to: {os.path.basename(path)}")
         except Exception as e:
-            self.lineEdit.setText(f"Error saving session: {e}")
+            self.lineEdit.setText(f"❌ Error saving session: {e}")
 
     def load_session(self):
         import pickle
@@ -2652,56 +2680,56 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             # 2. restore the highlight IDs and ROSA highlight IDs from the session data
             self.highlight_ids = session_data.get("highlight_ids", [])
             self.rosa_highlight_ids = session_data.get("rosa_highlight_ids", [])
-
+            
             # 3. load the global and local control points from the session data, converting them to NumPy arrays
-            raw_pts = session_data.get("global_control_pts", [])
-            self.global_control_pts = [np.array(pt, dtype=float) for pt in raw_pts] if raw_pts else []
-            raw_local_pts = session_data.get("local_control_pts", [])
-            self.local_control_pts = [np.array(pt, dtype=float) for pt in raw_local_pts] if raw_local_pts else []
-                        
-            # 4. if control points are available, redraw the interactive spheres and the preview plane
-            if self.global_control_pts and len(self.global_control_pts) == 3:
-                # delete the old actors from the plotter to avoid duplicates
-                for idx in range(3):
-                    self.plotter.remove_actor(f"control_point_{idx}")
-                self.plotter.remove_actor("preview_plane_mesh")
-                
-                # redraw the control point spheres in the 3D plotter
-                for idx in range(3):
-                    sphere = pv.Sphere(radius=0.18, center=self.global_control_pts[idx])
+            raw_pts = session_data.get("global_control_pts", None)
+            raw_local_pts = session_data.get("local_control_pts", None)
+            
+            if len(raw_local_pts) > 0 or len(raw_pts) > 0:
+                self.global_control_pts = [np.array(pt, dtype=float) for pt in raw_pts] if raw_pts else []
+                self.local_control_pts = [np.array(pt, dtype=float) for pt in raw_local_pts] if raw_local_pts else []
+                            
+                # 4. if control points are available, redraw the interactive spheres and the preview plane
+                if self.global_control_pts and len(self.global_control_pts) == 3:
+                    # delete the old actors from the plotter to avoid duplicates
+                    for idx in range(3):
+                        self.plotter.remove_actor(f"control_point_{idx}")
+                    self.plotter.remove_actor("preview_plane_mesh")
+                    
+                    # redraw the control point spheres in the 3D plotter
+                    for idx in range(3):
+                        sphere = pv.Sphere(radius=0.18, center=self.global_control_pts[idx])
+                        self.plotter.add_mesh(
+                            sphere, 
+                            color="#FF0073", 
+                            name=f"control_point_{idx}", 
+                            pickable=True                
+                        )
+                    
+                    # Retrieve the mathematical parameters (n_x and n_y must be class variables 
+                    # or default values, e.g. self.n_x, self.n_y)
+                    n_x_val = getattr(self, 'n_x', 50)
+                    n_y_val = getattr(self, 'n_y', 50)
+                    
+                    # create the preview plane mesh based on the global control points
+                    coords = self.global_control_pts
+                    self.preview_plane_mesh = gen_bounding_plane(coords, n_x_val, n_y_val)
+
+                    # add the preview plane mesh to the plotter with specified color and opacity
                     self.plotter.add_mesh(
-                        sphere, 
+                        self.preview_plane_mesh, 
                         color="#FF0073", 
-                        name=f"control_point_{idx}", 
-                        pickable=True                
+                        opacity=0.4, 
+                        name="preview_plane_mesh",
+                        show_edges=True
                     )
                 
-                # Retrieve the mathematical parameters (n_x and n_y must be class variables 
-                # or default values, e.g. self.n_x, self.n_y)
-                n_x_val = getattr(self, 'n_x', 50)
-                n_y_val = getattr(self, 'n_y', 50)
-                
-                # create the preview plane mesh based on the global control points
-                coords = self.global_control_pts
-                self.preview_plane_mesh = gen_bounding_plane(coords, n_x_val, n_y_val)
-
-                # add the preview plane mesh to the plotter with specified color and opacity
-                self.plotter.add_mesh(
-                    self.preview_plane_mesh, 
-                    color="#FF0073", 
-                    opacity=0.4, 
-                    name="preview_plane_mesh",
-                    show_edges=True
-                )
-                #self.plotter.render()
-        
             self._redraw_and_render(self.data_)
-                
-            self.lineEdit.setText(f"Session (Binary) '{os.path.basename(path)}' loaded successfully.")
+            
+            self.lineEdit.setText(f"✅ Session (Binary) '{os.path.basename(path)}' successfully loaded.")
             
         except Exception as e:
-            self.lineEdit.setText(f"Error loading binary session: {e}")
-            print(f"Debug Pickle Load Error: {e}")
+            self.lineEdit.setText(f"❌ Error loading binary session: {e}")
 
 ###### NICS ######
     def draw_bounding_box(self, plotter, real_points, real_types):
@@ -2912,7 +2940,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         if self.grid_type.currentText() == 'Rectangular':
             # Safety net: is there any valid preview plane at all?
             if not hasattr(self, 'preview_plane_mesh') or self.preview_plane_mesh is None:
-                self.lineEdit.setText("Error: No preview plane available. Create points first.")
+                self.lineEdit.setText("❌ Error: No preview plane available. Create points first.")
                 return
 
             self.clear_bq()
@@ -2929,7 +2957,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             ## NICS plane defined by 3 Atoms
 
             if len(self.highlight_ids) != 3:
-                QtWidgets.QMessageBox.information(self, "NICS Plane Editor", "Click on 3 Atoms to define plane")
+                self.lineEdit.setText("❌ Error: Click on 3 Atoms to define plane")
                 return
             
             self.check_temp_key()
@@ -2979,11 +3007,11 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         # 4. Render the main window fresh and unmarked with the real Bqs
         self._redraw_and_render(self.data_, reset=False)
         
-        self.lineEdit.setText(f"Successfully generated {len(bq_coords)} Bq dummy atoms on the custom plane!")
+        self.lineEdit.setText(f"✅ Successfully generated {len(bq_coords)} Bq dummy atoms on the custom plane!")
 #
     def ellipsoid_shell_clicked(self):
         if not hasattr(self, 'data_') or self.data_ is None:
-            self.lineEdit.setText("No Molecule loaded, could not generate Inertia Ellipsoid")
+            self.lineEdit.setText("⚠️ No Molecule loaded, could not generate Inertia Ellipsoid")
             return
         self.check_temp_key()
         self.clear_bq()
@@ -3011,7 +3039,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
 #
     def volume_grid_clicked(self):
         if not hasattr(self, 'data_') or self.data_ is None:
-            self.lineEdit.setText("No Molecule loaded, could not generate Volume Grid")
+            self.lineEdit.setText("⚠️ No Molecule loaded, could not generate Volume Grid")
             return
         self.check_temp_key(inertia_align=True) # orient along principal inertia axes (z - longest axes)
         self.clear_bq()
@@ -3087,7 +3115,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             surf, mode = dialog.get_data()
         else:
             # FIX: User cancelled the dialog -> stop execution cleanly without crashing!
-            self.lineEdit.setText("NICS Plot canceled")
+            self.lineEdit.setText("⚠️ NICS Plot canceled")
             return
         
         self.plotter.clear_actors()
@@ -3187,7 +3215,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
     def gen_input_clicked(self):
         # Safety net: do we even have data loaded?
         if not hasattr(self, 'data_') or self.data_ is None:
-            self.lineEdit.setText("No Molecule loaded, could not generate Input")
+            self.lineEdit.setText("⚠️ No Molecule loaded, could not generate Input")
             return
         
         j = self.id  # only the current step is relevant for the input file
@@ -3312,7 +3340,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 # 2. CHECK: Is the database already there? -> Now reload it cleanly instead of aborting!
                 if clean_name in self.database_names:
                     # user informed that the database was reloaded from disk
-                    self.lineEdit.setText(f"Database '{clean_name}' reloaded from disk.")
+                    self.lineEdit.setText(f"ℹ️ Database '{clean_name}' reloaded from disk.")
                 else:
                     # If new, add it to the list and ComboBox
                     self.database_names.append(clean_name)
@@ -3355,10 +3383,14 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.select_item.addItems(keys)
         try:
             self.select_item.setCurrentText(keys[0])
+            self.lineEdit.setText(f"✅ Template Database {text} successfully loaded ")
         except:
             return
-
+    
     def select_item_changed(self, text):
+        self.rest_file_select()
+        self.file_view.clearSelection()
+
         temp = self.temp_dict.get(text)
         self.data_ = MoleculeData(
             type="temp",
@@ -3423,11 +3455,11 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                     self.select_db.addItem(clean_name)
                     self.select_db.setCurrentText(clean_name)
                 else:
-                    print("DB already imported")
+                    self.lineEdit.setText("⚠️ Template Database already imported")
 
     def save_to_db_clicked(self):
         if len(self.highlight_ids) != 1 or len(self.rosa_highlight_ids) != 1:
-            self.lineEdit.setText("Select anchor and replacement atoms")
+            self.lineEdit.setText("⚠️ Select anchor and replacement atoms")
             return
             
         a_idx = self.highlight_ids[0]
@@ -3435,7 +3467,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         name = self.edit_group_name.text().strip()
         
         if not name:
-            self.lineEdit.setText("Please enter a valid template name.")
+            self.lineEdit.setText("⚠️ Please enter a valid template name.")
             return
 
         # CHECK: Does the template already exist? -> MODIFY MODE!
@@ -3477,7 +3509,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.save_entire_obd_database(temp_path, self.temp_dict)
         
         action_text = "modified" if is_modify else "saved"
-        self.lineEdit.setText(f"Template '{name}' successfully {action_text}.")
+        self.lineEdit.setText(f"✅ Template '{name}' successfully {action_text}.")
 
     def save_entire_obd_database(self, file_path, frag_dict):
         """
@@ -3504,7 +3536,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         name = self.select_item.currentText()
         
         if not name or name not in self.temp_dict:
-            self.lineEdit.setText("No valid template selected for deletion.")
+            self.lineEdit.setText("⚠️ No valid template selected for deletion.")
             return
             
         confirm = QMessageBox.question(
@@ -3526,7 +3558,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             if db_wrapper and db_wrapper.path:
                 self.save_entire_obd_database(db_wrapper.path, self.temp_dict)
                 
-            self.lineEdit.setText(f"Template '{name}' deleted.")
+            self.lineEdit.setText(f"ℹ️ Template '{name}' deleted.")
 
 ##### Molecule Editor
 # undo/redo
@@ -3559,7 +3591,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
     def undo_clicked(self):
         """Reverts the molecular structure to the previous state."""
         if not self.undo_stack:
-            self.lineEdit.setText("Undo stack is empty.")
+            self.lineEdit.setText("ℹ️ Undo stack is empty.")
             return
             
         # 1. Save the CURRENT state to the redo stack 
@@ -3586,7 +3618,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
     def redo_clicked(self):
         """Re-applies a previously undone molecular structure modification."""
         if not self.redo_stack:
-            self.lineEdit.setText("Redo stack is empty.")
+            self.lineEdit.setText("ℹ️ Redo stack is empty.")
             return
 
         # 1. Put current state back to undo stack
@@ -3891,14 +3923,14 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                     if getattr(self, 'transform_mode', None) == 'C':
                         self.transform_mode = None
                         self.axis_lock = None
-                    self.lineEdit.setText("Control Point deselected. Regular interaction active.")
+                    self.lineEdit.setText("ℹ️ Control Point deselected. Regular interaction active.")
                 
                 else:
                     # activate the clicked control point and store its index for future reference
                     self.active_control_point_idx = closest_ctrl_idx
                     # We remember the start positions in case the user drags immediately
                     self.initial_control_pts = np.copy(self.global_control_pts)
-                    self.lineEdit.setText(f"Control Point {closest_ctrl_idx + 1} focused. Press X, Y, Z for local axis lock or drag to move.")
+                    self.lineEdit.setText(f"ℹ️ Control Point {closest_ctrl_idx + 1} focused. Press X, Y, Z for local axis lock or drag to move.")
                 
                 # update the 3D viewer to reflect the selection state of the control points
                 self._redraw_and_render(self.data_, clear=True)
@@ -4063,10 +4095,6 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         # 1. retrieve the new element symbol from the GUI and get its atomic number
         symbol = self.atom_box.currentText()
         at_num = SYMBOL_TO_Z.get(symbol, 0)
-        
-        if at_num == 0:
-            print("Fehler: Unbekanntes Elementsymbol!")
-            return
             
         new_cov_radius = cov_radii.get(at_num, default_radius)
 
@@ -4313,10 +4341,6 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         # get element symbol from the GUI and convert to atomic number
         symbol = self.atom_box.currentText()
         at_num = SYMBOL_TO_Z.get(symbol, 0)
-        
-        if at_num == 0:
-            print("Fehler: Unbekanntes Elementsymbol!")
-            return
 
         self.check_temp_key()
         picked_atom_idx = self.highlight_ids[0]
@@ -4387,7 +4411,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         count = len(self.highlight_ids)
         # For coordinated attachment, exactly ONE central atom must be selected
         if count != 1:
-            print("Please select exactly one central atom to which the new atom should be attached!")
+            self.lineEdit.setText("⚠️ Please select exactly one central atom to which the new atom should be attached!")
             return
         
         new_cov_radius = cov_radii.get(new_at_num, default_radius)
@@ -4794,7 +4818,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self._redraw_and_render(self.data_, reset=False)
 
     def _spawn_atom_at_coordinates(self, coords, symbol,clear=True):
-        """Spawnt ein einzelnes Atom an einer exakten 3D-Koordinate im leeren Raum."""
+        """Spawn single Atom at a 3D coordinate in empty space"""
         at_num = SYMBOL_TO_Z.get(symbol, 0)
         # if at_num == 0: return
         
@@ -5319,7 +5343,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
     def repl_frag_clicked(self, paste=False):
         # For coordinated attachment, exactly ONE central atom must be selected
         if len(self.highlight_ids) != 1:
-            print("Please chose one atom to replace by fragment")
+            self.lineEdit.setText("⚠️ Please chose one atom to replace by fragment")
             return
 
         if not paste:
@@ -5431,6 +5455,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self._redraw_and_render(self.data_)
 
     def _redraw_and_render(self, data, reset=True, clear=True):
+        
         if not hasattr(self, 'data_') or self.data_ is None or self.data_ == [] or len(self.data_.atom_types[self.id])<1:
             return  # Absolute failsafe: there is no molecule loaded!
         plotter = self.plotter
@@ -5472,7 +5497,11 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                     continue 
                 # first mesh is positive orbital lobe
                 current_color = self.color_pos if i == 0 else self.color_neg
-                self.plotter.add_mesh(mesh, color=current_color, **mesh_args)
+                clean_args = args.copy() if args else {}
+                clean_args.pop('color', None)
+                actor = self.plotter.add_mesh(mesh, color=current_color, **mesh_args, **clean_args)
+                actor._is_orbital = True
+                actor._orbital_index = i 
 
         if not self.hide_nics_arrows.isChecked():
             if hasattr(self, 'combined_arrows') and self.combined_arrows is not None:
@@ -5540,7 +5569,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         # 4. Translate into chemical symbols
         chem_comp = {}
         for a_n, q in zip(atom_num, quant):
-            symbol = Z_TO_SYMBOL.get(a_n, f"Unbekannt({a_n})")
+            symbol = Z_TO_SYMBOL.get(a_n, f"Unknown({a_n})")
             chem_comp[symbol] = q
         # 5. Sort according to the Hill system (C first, then H, then the rest alphabetically)
         sortierte_symbole = sorted(
@@ -5645,7 +5674,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             # Safety check: we definitely need yellow atoms (the movable fragment)
             # and at least 2 pink atoms (the axis)
             if not self.highlight_ids or len(self.rosa_highlight_ids) < 1:
-                self.lineEdit.setText("Error: Please select a fragment (yellow) and at least 1 axis atom (pink)!")
+                self.lineEdit.setText("❌ Error: Please select a fragment (yellow) and at least 1 axis atom (pink)!")
                 return
 
             self.transform_mode = 'T'
@@ -5664,7 +5693,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             current_pts = self.data_.atom_points[self.id]
 
             if num_rosa == 1:
-                self.lineEdit.setText("Translation Mode: 1 pink atom -> move along bond or Enter value directly below")
+                self.lineEdit.setText("ℹ️ Translation Mode: 1 pink atom -> move along bond or Enter value directly below")
                 frag_center = current_pts[self.highlight_ids].mean(axis=0)
                 anker_point = current_pts[self.rosa_highlight_ids]
                 dist = np.linalg.norm(frag_center - anker_point)
@@ -5684,7 +5713,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 self.lineEdit_2.setText(f"{val:.2f}")
 
             elif num_rosa >= 4:
-                self.lineEdit.setText(f"Dihedral Mode: {num_rosa} pink atoms -> dihedral plane rotation active.")
+                self.lineEdit.setText(f"ℹ️ Dihedral Mode: {num_rosa} pink atoms -> dihedral plane rotation active.")
                 val = self._get_current_dihedral_4(current_pts)
                 self.geo_label.setText("dihedral [°]")
                 self.lineEdit_2.setText(f"{val:.2f}")
@@ -5695,7 +5724,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.axis_lock = None
             self.initial_points = np.copy(self.data_.atom_points[self.id])
             self.mouse_start_pos = None
-            self.lineEdit.setText("Grab Mode active (Mouse). Drag to move. Enter to apply.")
+            self.lineEdit.setText("ℹ️ Grab Mode active (Mouse). Drag to move. Enter to apply.")
 
         if key == QtCore.Qt.Key_C or key_text == 'c':
             # Safety check: did the user actually select a sphere?
@@ -5704,7 +5733,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 self.axis_lock = None
                 self.initial_points = np.copy(self.global_control_pts)
                 self.mouse_start_pos = None
-                self.lineEdit.setText("Control Point 'C' Mode active")
+                self.lineEdit.setText("ℹ️ Control Point 'C' Mode active")
                 self._redraw_and_render(self.data_, reset=False, clear=True)
                 #return #
 
@@ -5713,13 +5742,13 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         elif self.transform_mode in ['M','T', 'C']:
             if key == QtCore.Qt.Key_X:
                 self.axis_lock = 'X'
-                self.lineEdit.setText(f"{self.transform_mode} Mode: Locked to X-Axis")
+                self.lineEdit.setText(f"ℹ️ {self.transform_mode} Mode: Locked to X-Axis")
             elif key == QtCore.Qt.Key_Y:
                 self.axis_lock = 'Y'
-                self.lineEdit.setText(f"{self.transform_mode} Mode: Locked to Y-Axis")
+                self.lineEdit.setText(f"ℹ️ {self.transform_mode} Mode: Locked to Y-Axis")
             elif key == QtCore.Qt.Key_Z:
                 self.axis_lock = 'Z'
-                self.lineEdit.setText(f"{self.transform_mode} Mode: Locked to Z-Axis")
+                self.lineEdit.setText(f"ℹ️ {self.transform_mode} Mode: Locked to Z-Axis")
                 
             # Confirm with Enter / Space (apply the transformation)
             elif key in [QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter, QtCore.Qt.Key_Space]:
@@ -5736,7 +5765,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                     
                     # Refresh the grid and points in the plotter (WITHOUT camera reset!)
                     self._redraw_and_render(self.data_, reset=False)
-                    self.lineEdit.setText("Plane orientation frozen. Ready for Bq generation.")
+                    self.lineEdit.setText("ℹ️ Plane orientation frozen. Ready for Bq generation.")
                 
                 else:
                     # YOUR EXISTING MOLECULE CODE ON ENTER
@@ -5752,7 +5781,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                     self._redraw_and_render(self.data_, reset=False)
                     self.plotter.reset_camera()
                     self.plotter.render()
-                    self.lineEdit.setText("Transformation applied successfully. Select next atom.")
+                    self.lineEdit.setText("✅ Transformation applied successfully. Select next atom.")
 
                     self.lineEdit_2.setVisible(False)
                     self.geo_label.setVisible(False)
@@ -5773,7 +5802,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                     self.initial_points = None
                     self.active_control_point_idx = None # Clear the selection
                     
-                    self.lineEdit.setText("Plane editing canceled.")
+                    self.lineEdit.setText("ℹ️ Plane editing canceled.")
                     # Redraw the structure without recentering the camera
                     self._redraw_and_render(self.data_, reset=False)
                 
@@ -5793,7 +5822,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                     self._redraw_and_render(self.data_, reset=True)
                     self.plotter.reset_camera()
                     self.plotter.render()
-                    self.lineEdit.setText("Transformation canceled.")
+                    self.lineEdit.setText("ℹ️ Transformation canceled.")
 
                     self.lineEdit_2.setVisible(False)
                     self.geo_label.setVisible(False)
@@ -6390,7 +6419,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             
             self.progressBar.setVisible(True)
             self.abort.setVisible(True)
-            self.lineEdit.setText(f"ESP Calculation started for {self.data_.name}")
+            self.lineEdit.setText(f"ℹ️ ESP Calculation started for {self.data_.name}")
             # 
             mol, dm, surf,_ = prep_esp_molden(self.data_, iso_val=self.iso_value_m, 
                         nx=self.nx, ny=self.ny, nz=self.nz, padding=self.padding)
@@ -6421,7 +6450,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.progressBar.setValue(100)
         self.progressBar.setVisible(False)
         self.abort.setVisible(False)
-        self.lineEdit.setText(f"ESP Calculation finished after {time.time() - self.start_time:.2f}s")
+        self.lineEdit.setText(f"✅ ESP Calculation finished after {time.time() - self.start_time:.2f}s")
         
     def abort_worker(self):  # one abort button for all ThreadWorker: 'esp', 'cube', 'freq'
         """Checks all potential threads and kills the one that is currently running."""
@@ -6454,7 +6483,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.progressBar.setValue(0)
             self.progressBar.setVisible(False)
             self.abort.setVisible(False)
-            self.lineEdit.setText("Action terminated by user")
+            self.lineEdit.setText("ℹ️ Action terminated by user")
 
     def draw_spin_dens(self):
         self.plotter.clear_actors()
@@ -6537,7 +6566,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         if not path:  
             return
         self.plotter.screenshot(path)
-        self.lineEdit.setText(f"Image saved to: '{os.path.basename(path)}'")
+        self.lineEdit.setText(f"✅ Image saved to: '{os.path.basename(path)}'")
 
 # ---- EXPORT -----
     def export_povray(self):
@@ -6725,7 +6754,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                     export_pov_mol(dens_data.atom_points[0], dens_data.atom_types[0], filename=path, is_gpaw=self.data_.is_gpaw)
                     export_mol_only(filename=path, object_name=object)
 
-        self.lineEdit.setText(f"POV-Ray export successful: Created '{raw_name}.inc'")
+        self.lineEdit.setText(f"✅ POV-Ray export successful: Created '{raw_name}.inc'")
 
     def export_blender(self):
         path, _ = QFileDialog.getSaveFileName(
@@ -6833,11 +6862,11 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         if cb_group:
             cb_pl.export_gltf(cb_path)
             cb_pl.close()
-            self.lineEdit.setText(f"Blender Export successful: Created {os.path.basename(path)} and {os.path.basename(cb_path)}")
+            self.lineEdit.setText(f"✅ Blender Export successful: Created {os.path.basename(path)} and {os.path.basename(cb_path)}")
         else:
             # Clean up the off-screen plotter context to prevent memory leaks if no cb was drawn
             cb_pl.close()
-            self.lineEdit.setText(f"Blender Export successful: Created {os.path.basename(path)}")
+            self.lineEdit.setText(f"✅ Blender Export successful: Created {os.path.basename(path)}")
 
     def export_cube(self):
         if not hasattr(self, 'grid') or self.grid is None:
@@ -6874,7 +6903,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.progressBar.setVisible(True)
         self.abort.setVisible(True)
         self.progressBar.setRange(0, 0) 
-        self.lineEdit.setText("Exporting Cube (Parallel)...")
+        self.lineEdit.setText("ℹ️ Exporting Cube (Parallel)...")
 
         self.cube_thread = CubeWorkerThread(self.data_, filename, 
                 nx=self.nx, ny=self.ny, nz=self.nz, padding=self.padding)
@@ -6888,7 +6917,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.progressBar.setValue(100)
         self.progressBar.setVisible(False)
         self.abort.setVisible(False)
-        self.lineEdit.setText(f"Saved: {fname}")
+        self.lineEdit.setText(f"✅ Saved: {fname}")
 
     def on_cube_error(self, err_msg):
         self.progressBar.setRange(0, 100)
@@ -6918,7 +6947,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             mode, n_steps = dialog.get_data()
         else:
             # FIX: User cancelled the dialog -> stop execution cleanly without crashing!
-            self.lineEdit.setText("Freq Animation Export canceled")
+            self.lineEdit.setText("ℹ️ Freq Animation Export canceled")
             return
 
         # Active index in 'freq_view'
@@ -6976,7 +7005,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.progressBar.setVisible(True)
             self.abort.setVisible(True)
             self.progressBar.setRange(0, 0) 
-            self.lineEdit.setText("Exporting vibrational mode animation (Blender *.glb)...")
+            self.lineEdit.setText("ℹ️ Exporting vibrational mode animation (Blender *.glb)...")
             obj_name = 'mol'
             
             self.freq_thread = OneFileExportWorker(points, types, filename, obj_name, script_name)
@@ -7007,15 +7036,15 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                     if filename and os.path.exists(filename):
                         try:
                             os.remove(filename)
-                            self.lineEdit.setText(f"Unfinished animation file safely deleted: {filename}")
+                            self.lineEdit.setText(f"ℹ️ Unfinished animation file safely deleted: {filename}")
                         except Exception as e:
-                            print(f"Could not delete temporary POVRay *.inc file: {e}")
+                            self.lineEdit.setText(f"❌ Could not delete temporary POVRay *.inc file: {e}")
                     # reset GUI
                     self.progressBar.setRange(0, 100)
                     self.progressBar.setValue(0)
                     self.progressBar.setVisible(False)
                     self.abort.setVisible(False)
-                    self.lineEdit.setText("POVRay Export aborted.")
+                    self.lineEdit.setText("⚠️ POVRay Export aborted.")
                     return  # Clean exit
 
                 freq_export_pov_mol(points[i], types[i], filename, obj_name, i+1)
@@ -7033,7 +7062,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.progressBar.setValue(100)
             self.progressBar.setVisible(False)
             self.abort.setVisible(False)
-            self.lineEdit.setText(f"POV-Ray animation sequence successfully exported!")
+            self.lineEdit.setText(f"✅ POV-Ray animation sequence successfully exported!")
         elif mode == 'mp4':
             # load Plugin
             try:
@@ -7088,7 +7117,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                         try:
                             self.plotter.close_movie()
                         except Exception as e:
-                            self.lineEdit.setText(f"Safe movie closure warning: {e}")
+                            self.lineEdit.setText(f"❌ Safe movie closure warning: {e}")
 
                     # 2. Forcefully delete the half-written MP4 file from disk
                     if filename and os.path.exists(filename):
@@ -7103,7 +7132,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                     self.progressBar.setValue(0)
                     self.progressBar.setVisible(False)
                     self.abort.setVisible(False)
-                    self.lineEdit.setText("MP4 Export aborted.")
+                    self.lineEdit.setText("⚠️ MP4 Export aborted.")
                     self._redraw_and_render(self.data_)
                     return  # Clean exit
                 
@@ -7139,9 +7168,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                     plotter.close() # closes Movie-Stream and the internal window
                     # plotter still needed
                     plotter.render() 
-                self.lineEdit.setText("MP4 Export completed.")
+                self.lineEdit.setText("✅ MP4 Export completed.")
             except Exception as e:
-                self.lineEdit.setText(f"error: {e}", "error")
+                self.lineEdit.setText(f"❌ Error during MP4 Export: {e}")
 
             self.progressBar.setVisible(False)
             self.abort.setVisible(False)
@@ -7151,14 +7180,14 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         generate_blender_script_one(s_name) 
         self.progressBar.setRange(0, 100)
         self.progressBar.setValue(100)
-        self.lineEdit.setText(f"Vibration animation successfully exported.")
+        self.lineEdit.setText(f"✅ Vibration animation successfully exported.")
         self.progressBar.setVisible(False)
         self.abort.setVisible(False)
 
     def on_freq_error(self, e):
         self.progressBar.setRange(0, 100)
         self.progressBar.setValue(100)
-        self.lineEdit.setText(f"Error: {e}")
+        self.lineEdit.setText(f"❌ Error: {e}")
         self.progressBar.setVisible(False)
         self.abort.setVisible(False)  
 
@@ -7184,11 +7213,12 @@ if __name__ == '__main__':
     try:
         n_threads = get_optimal_cores()
         lib.num_threads(n_threads)
-        #print(f"Auto-Config: PySCF uses {n_threads} Threads.")
+        message = f"✅ Auto-Config: PySCF uses {n_threads} Threads."
     except Exception as e:
-        print(f"Could not set Threads automatically: {e}")
+        message = f"❌ Could not set Threads automatically: {e}"
         
     window = OrbVista()
+    window.lineEdit.setText(message)
     window.show() 
 
     if platform.system() == "Darwin":
@@ -7220,6 +7250,7 @@ if __name__ == '__main__':
 
 Roadmap for next Version:
 - insert magnetic shield tensor ellipsoid (small number of NICS points)
+- implement local Z-Matrix for positioning of Bq Points
 - provide NMR Spectra plot for real atoms 
 (- add '*'-logic for saved/unsaved 'new' molecules (also mind 'NEB Tool'))
 - multiple Planes in 2D Slicing
@@ -7381,8 +7412,8 @@ ORBVISTA GRAPHICAL USER INTERFACE (GUI) - MAIN MENU BAR STRUCTURE
                           automatic re-naming for OrbVista-generated molecules only!
    - Export MOPAC Z-Matrix : Converts the active configuration into a MOPAC-compliant Z-Matrix
                           (for trajectories: only currently active step).
-   - Save Image (Render) : Captures a high-resolution snapshot (*.png) of the active 3D viewport.
-   - Export to Povray   : Generates a ray-tracing scene file (*.inc) for POV-Ray rendering engines.
+   - Save Image         : Captures a high-resolution snapshot (*.png) of the active 3D viewport.
+   - Export to POV-Ray   : Generates a ray-tracing scene file (*.inc) for POV-Ray rendering engines.
    - Export to Blender  : Exports the active scene as a mesh file (*.glb) optimized for Blender workflows.
    - Export Standard Cube : Dumps active grid data arrays back into a standard CUBE file.
    - Export ESP Cube    : Dumps modified electrostatic potential maps into a specialized CUBE file.

@@ -322,8 +322,8 @@ def reconstruct_rbf_surface(nics_points, grid_resolution=40):
         z_train.append(pt[2])
         d_train.append(0.0)
         
-        # CONDITION B: FIX - Inject an outer ghost shell (Exterior Constraints)
-        # We calculate the vector from center to the surface point and push it outwards
+        # CONDITION B: Inject an outer ghost shell (Exterior Constraints)
+        # calculate the vector from center to the surface point and push it outwards
         vec = pt - center
         norm = np.linalg.norm(vec)
         if norm > 0.001:
