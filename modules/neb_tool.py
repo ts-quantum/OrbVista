@@ -30,8 +30,9 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
                 lambda _, plt_id=i: self.start_reorder(plt_id)
             )
 
-        self.overlay.clicked.connect(self.overlay_clicked)
+        self.overlay.clicked.connect(lambda: self.overlay_clicked(force_reset=True))
         self.automapping.clicked.connect(self.automapping_clicked)
+    
         self.interpolate_ts.clicked.connect(self.interpolate_ts_clicked)
 
         self.reactant_weight.valueChanged.connect(self.interpolate_ts_clicked)
@@ -119,6 +120,19 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
         self.id[1] = 0
         self.input_2_file.setCurrentIndex(-1)
         self.reordering_active[0] = self.reordering_active[1] = False
+
+    def closeEvent(self, event):
+        """
+        Intercepts the native OS close event to cleanly dismantle VTK render pipelines
+        and prevent memory leaks from hijacking host RAM resources.
+        """
+        if hasattr(self, 'geo_plotters') and self.geo_plotters:
+            for plt in self.geo_plotters:
+                try:
+                    plt.close()
+                except Exception:
+                    pass
+        event.accept()
 
     def file_box_changed(self, name, plt_id, id):
         if name == "":
@@ -713,6 +727,31 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
             plotter.set_background(color_bottom.name())
         plotter.render()
 
+    def gen_formula(self, types):
+        # 3. Determine frequencies using the NumPy approach (method 3)
+        atom_num, quant = np.unique(types, return_counts=True)
+        # 4. Translate into chemical symbols
+        chem_comp = {}
+        for a_n, q in zip(atom_num, quant):
+            symbol = Z_TO_SYMBOL.get(a_n, f"Unknown({a_n})")
+            chem_comp[symbol] = q
+        # 5. Sort according to the Hill system (C first, then H, then the rest alphabetically)
+        sortierte_symbole = sorted(
+            chem_comp.keys(),
+            key=lambda x: (0 if x == "C" else 1 if x == "H" else 2, x)
+        )
+        # 6. Build the molecular formula as text
+        formula = ""
+        for sym in sortierte_symbole:
+            numbers = chem_comp[sym]
+            # In chemistry, the "1" is not written for single atoms (e.g. H2O, not H2O1)
+            if numbers > 1:
+                formula += f"{sym}{numbers}"
+            else:
+                formula += sym
+
+        return formula
+
     @staticmethod
     def get_standardized_principal_axes(real_points):
         """
@@ -733,40 +772,73 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
         
         return standardized_vectors
 
-    def overlay_clicked(self):
+    def overlay_clicked(self, force_reset=False):
         try: 
             # draw overlay in Plotter_3 (Index 2)
             plotter = self.geo_plotters[2] 
             plotter.clear()
             self.yellow_actors = []
-            
-            # 1. Get the raw data (extract 1D lists/arrays from the current step)
-            types1 = self.data[0].atom_types[self.id[0]]
-            coords1 = self.data[0].atom_points[self.id[0]]
-            
-            types2 = self.data[1].atom_types[self.id[1]]
-            coords2 = self.data[1].atom_points[self.id[1]]
 
-            if len(coords1) != len(coords2):
-                self.lineEdit.setText("❌ Error: The two structures must have the same number of atoms for overlay.")
+            # =====================================================================
+            # 🛡️ STAGE 0: DATA EXISTENCE SANITY CHECK (PREVENTS INDEX ERRORS)
+            # =====================================================================
+            # 1. Check if the master data containers are initialized and populated
+            if not hasattr(self, 'data') or self.data is None or len(self.data) < 2:
+                self.lineEdit.setText("❌ Error: At least one Viewport is empty. Please check input structures ")
+                return
+                
+            # 2. Check if valid selection indices exist for both input views
+            if not hasattr(self, 'id') or self.id is None or len(self.id) < 2:
+                self.lineEdit.setText("❌ Error: Active structure selection is invalid or missing.")
                 return
             
-            # 2. Center the coordinates by shifting their centroids to the origin
-            c_coords1 = coords1 - np.mean(coords1, axis=0)
-            c_coords2 = coords2 - np.mean(coords2, axis=0)
+            # Extract basic chemical blueprints from the active frames immediately
+            types1 = self.data[0].atom_types[self.id[0]]
+            types2 = self.data[1].atom_types[self.id[1]]
             
-            # 3. Determine the principal axes (vector matrix from the cuboid logic)
-            axes1 = NEB_Tool.get_standardized_principal_axes(c_coords1)
-            axes2 = NEB_Tool.get_standardized_principal_axes(c_coords2)
+            # =====================================================================
+            # 🛡️ STAGE 1: CHEMICAL FORMULA INTEGRITY CHECK
+            # =====================================================================
+            # sort both atomic number arrays to check if the chemical composition
+            # matches perfectly, regardless of index ordering.
+            if types1 is None or types2 is None or len(types1) == 0 or len(types2) == 0:
+                self.lineEdit.setText("❌ Error: One or both input views contain no atomic data points.")
+                return
             
-            # 4. Apply the principal-axis transformation:
-            # Store the plain, flat (N, 3) arrays without surrounding square brackets.
-            self.overlay_types_1 = types1
-            self.overlay_types_2 = types2
-            self.overlay_coords_1 = c_coords1 @ axes1
-            self.overlay_coords_2 = c_coords2 @ axes2
+            if len(types1) != len(types2) or not np.array_equal(np.sort(types1), np.sort(types2)):
+                # Generate clean formulas to print a highly descriptive error trace
+                name1 = self.gen_formula(types1)
+                name2 = self.gen_formula(types2)
+                self.lineEdit.setText(f"❌ Chemical Mismatch: Cannot overlay '{name1}' with '{name2}'! Composition must be identical.")
+                return
 
-            # 5. Draw structure 1 (original, transparent); it now uses a clean (15, 3) array
+            # =====================================================================
+            # 🛡️ STAGE 2: GEOMETRY PERSISTENCE SHIELD (PREVENTS RESET ON ENTER)
+            # =====================================================================
+            # Only pull coordinates and calculate the initial PCA alignments if we
+            # do not have active manipulation matrices, or if a hard reset is triggered.
+            if force_reset or not hasattr(self, 'overlay_coords_2') or self.overlay_coords_2 is None:
+                coords1 = self.data[0].atom_points[self.id[0]]
+                coords2 = self.data[1].atom_points[self.id[1]]
+                
+                # Center coordinates by shifting centroids to origin
+                c_coords1 = coords1 - np.mean(coords1, axis=0)
+                c_coords2 = coords2 - np.mean(coords2, axis=0)
+                
+                # Determine principal axes from your core cuboid tensor engine
+                axes1 = NEB_Tool.get_standardized_principal_axes(c_coords1)
+                axes2 = NEB_Tool.get_standardized_principal_axes(c_coords2)
+                
+                # Apply initial principal-axis transformation pass
+                self.overlay_types_1 = types1
+                self.overlay_types_2 = types2
+                self.overlay_coords_1 = c_coords1 @ axes1
+                self.overlay_coords_2 = c_coords2 @ axes2
+
+            # =====================================================================
+            # 3D MESH RENDERING PIPELINE (Runs smoothly using self.overlay_coords_2)
+            # =====================================================================
+            # 5. Draw structure 1 (original, transparent)
             obj1 = draw_mol(self.overlay_coords_1, self.overlay_types_1)
             for mesh, args in obj1:
                 plotter.add_mesh(mesh, opacity=0.5, **args)
@@ -777,13 +849,20 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
                 highlight_args = {**args, "color": "yellow"} 
                 actor = plotter.add_mesh(mesh, **highlight_args)
                 self.yellow_actors.append(actor)
-            
+
             self.geo_plotters[2].iren.add_observer(
                 "MouseMoveEvent", 
                 lambda interactor, event: self.on_overlay_mouse_move(interactor.GetEventPosition())
             )
             plotter.render()
-            self.lineEdit.setText(f"✅ Overlay created. Please align the yellow molecule manually. Press 'M' to move, 'R' to rotate\n(optionally select axes with 'X', 'Y', 'Z'). Then press 'Automapping' to finalize the mapping.")
+            
+            # State description printout
+            if hasattr(self, 'transform_mode') and self.transform_mode is not None:
+                # If we are currently active in a mode, do not override lines
+                pass
+            else:
+                if force_reset:
+                    self.lineEdit.setText(f"✅ Overlay created. Please align the yellow molecule manually. Press 'M' to move, 'R' to rotate\n(optionally select axes with 'X', 'Y', 'Z'). Then press 'Automapping' to finalize the mapping.")
         except Exception as e:
             self.lineEdit.setText(f"❌ Error during Overlay: {str(e)}")
 
@@ -937,7 +1016,7 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
                 return
         # ==================================================================
 
-        super().keyPressEvent(event)
+        #super().keyPressEvent(event)
         
         # Activate a mode
         if key_text == 'm':
@@ -954,7 +1033,7 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
             self.axis_lock = None
             self.mouse_start_pos = None
             plotter.iren.interactor.SetInteractorStyle(None)
-            self.lineEdit.setText("ℹ️ Overlay: Rotate Mode (D). Press X,Y,Z to lock axis. Drag mouse.")
+            self.lineEdit.setText("ℹ️ Overlay: Rotate Mode (R). Press X,Y,Z to lock axis. Drag mouse.")
             return
 
         # Axis locks, matching the main GUI
@@ -1058,7 +1137,6 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
         self.axis_lock = None
         
         # Restore PyVista's default camera style (the mouse rotates the camera again)
-
         plotter.iren.interactor.SetInteractorStyle(vtk.vtkInteractorStyleTrackballCamera())
         self.lineEdit.setText("✅ Overlay transformed successfully. Ready for Automapping!")
         

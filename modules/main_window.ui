@@ -1445,7 +1445,7 @@ Opacity %</string>
      </rect>
     </property>
     <property name="currentIndex">
-     <number>1</number>
+     <number>0</number>
     </property>
     <widget class="QWidget" name="xyz">
      <widget class="QWidget" name="profile_view" native="true">
@@ -1468,7 +1468,11 @@ Opacity %</string>
        </rect>
       </property>
       <property name="text">
-       <string>&gt;</string>
+       <string/>
+      </property>
+      <property name="icon">
+       <iconset theme="edit-redo">
+        <normaloff>.</normaloff>.</iconset>
       </property>
      </widget>
      <widget class="QPushButton" name="prev_step">
@@ -1481,7 +1485,11 @@ Opacity %</string>
        </rect>
       </property>
       <property name="text">
-       <string>&lt;</string>
+       <string/>
+      </property>
+      <property name="icon">
+       <iconset theme="edit-undo">
+        <normaloff>.</normaloff>.</iconset>
       </property>
      </widget>
      <widget class="QPushButton" name="toggle_play">
@@ -1696,8 +1704,9 @@ Opacity %</string>
     <property name="title">
      <string>App</string>
     </property>
-    <addaction name="actionsave_session"/>
     <addaction name="actionload_session"/>
+    <addaction name="actionsave_session"/>
+    <addaction name="actionerase_session"/>
     <addaction name="separator"/>
     <addaction name="actionopen_DB"/>
     <addaction name="separator"/>
@@ -1956,6 +1965,11 @@ Opacity %</string>
   <action name="actionNICS">
    <property name="text">
     <string>Nucleus Independent Chemical Shift</string>
+   </property>
+  </action>
+  <action name="actionerase_session">
+   <property name="text">
+    <string>Erase Session</string>
    </property>
   </action>
  </widget>

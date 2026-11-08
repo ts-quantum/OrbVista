@@ -47,8 +47,8 @@ else: #Linux
 from PySide6 import QtWidgets, QtGui, QtCore
 from PySide6.QtWidgets import (QColorDialog, QMessageBox, QApplication, 
             QFileDialog, QDialog, QMenu, QWidgetAction, QLabel)
-from PySide6.QtGui import QColor, QCursor, QMouseEvent 
-from PySide6.QtCore import (QStringListModel, Qt, QItemSelectionModel, QPoint, QEvent,
+from PySide6.QtGui import QColor, QCursor, QMouseEvent, QEnterEvent, QPointingDevice
+from PySide6.QtCore import (QStringListModel, Qt, QItemSelectionModel, QEvent,
                              QThread, QCoreApplication, QPointF)
 from pyvistaqt import QtInteractor 
 
@@ -263,8 +263,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         # to ensure absolute stability and completely prevent SegFaults.
 
         # File & Session Operations
-        self.actionsave_session.setText("💾 Save Session")
         self.actionload_session.setText("📂 Load Session")
+        self.actionsave_session.setText("💾 Save Session")
+        self.actionerase_session.setText("✨ Erase Session")
         self.actionopen_DB.setText("🗄️ Open Fragment Database")
         self.actionQuit.setText("❌ Quit Application")
         
@@ -311,6 +312,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         #Event connector
         self.actionsave_session.triggered.connect(self.save_session)
         self.actionload_session.triggered.connect(self.load_session)
+        self.actionerase_session.triggered.connect(self.erase_session)
         self.actionopen_DB.triggered.connect(self.open_db) ####
         self.actionQuit.triggered.connect(QApplication.instance().quit)
         
@@ -713,7 +715,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 
         # Hardcore geometric Ray-to-Atom distance matrix lookup (X-Ray view piercing through orbitals)
         picked_atom_idx = None
-        if hasattr(self, 'data_'):
+        if hasattr(self, 'data_') and self.data_ is not None:
             all_coords = self.data_.atom_points[self.id]
         else: 
             all_coords = []
@@ -859,7 +861,15 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
 
         # Now sendEvent succeeds perfectly because 'qt_interactor_widget' inherits from QObject!
         if qt_interactor_widget is not None:
-            fake_enter = QEvent(QEvent.Type.Enter)
+            # 1. Fetch the active hardware mouse pointer device context from the OS window handles
+            mouse_device = QPointingDevice.primaryPointingDevice()
+            
+            # 2. Instantiate QEnterEvent using strict position-based arguments:
+            # Signature: QEnterEvent(localPos, scenePos, globalPos, device)
+            null_pos = QPointF(0.0, 0.0)
+            fake_enter = QEnterEvent(null_pos, null_pos, null_pos, mouse_device)
+            
+            # 3. Fire events safely down the pipeline
             QCoreApplication.sendEvent(qt_interactor_widget, fake_enter)
             
             fake_focus = QEvent(QEvent.Type.FocusIn)
@@ -1376,28 +1386,85 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                            'mo_coeff': self.data_.mo_coeff, 'mo_occ':self.data_.mo_occ,
                            'orb_labels':self.data_.orb_labels, 'spin':self.data_.spin}
             
+        # 1. Instantiate the 2D Slicing Dialog Window
         dialog = two_d_slicing(self, mode, atm_types, atm_points, grid_points, grid_data, tenso_list, nics_iso, molden_dict)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
+        
+        # 2. Force Qt to trigger deep C++ widget destruction immediately upon window closure
+        dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        
+        result = dialog.exec()
+        
+        # --- HELPER FUNCTION FOR ATOMIC RESOURCE DISMANTLING ---
+        def safe_dismantle_slicer(dlg):
+            # A. Cleanly close the genuine PyVista 3D Plotter context
+            if hasattr(dlg, 'plotter') and dlg.plotter is not None:
+                try:
+                    dlg.plotter.close()
+                except Exception:
+                    pass
+            
+            # B. Cleanly close and un-register the Matplotlib 2D Figure Canvas elements
+            if hasattr(dlg, 'profile_canvases') and dlg.profile_canvases:
+                for canvas in dlg.profile_canvases:
+                    try:
+                        import matplotlib.pyplot as plt
+                        plt.close(canvas.figure) # Force matplotlib to release the figure from cache
+                    except Exception:
+                        pass
+
+        # CASE A: The user confirmed and pressed APPLY / ACCEPT
+        if result == QtWidgets.QDialog.DialogCode.Accepted:
+            safe_dismantle_slicer(dialog)
+            del dialog
             return
+        
+        # CASE B: User canceled or closed the window via 'X'
         else:
-            return
+            safe_dismantle_slicer(dialog)
+            del dialog
 
 #### NEB Tool ######
     def neb_tool(self):
-
-        if not hasattr(self, 'data_') or self.data_ is None or self.data_ == [] or len(self.data_.atom_types[self.id])<2:
+        # Sanity check for empty viewports before launching the structural interpolator
+        if not hasattr(self, 'data_') or self.data_ is None or self.data_ == [] or len(self.data_.atom_types[self.id]) < 2:
             id = 0 
             name = ""
-        else:  #current file:
-            id = self.id  # only current step
+        else:  # Current active file slice
+            id = self.id  
             name = self.data_.name
 
+        # 1. Instantiate the modal dialog window
         dialog = NEB_Tool(self, name, id)
+        
+        # 2. FIX: Force Qt to trigger deep C++ widget destruction immediately upon window closure
+        dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        
+        # Execute modally
         result = dialog.exec()
                 
-        # CASE A: The user has edited the data and pressed APPLY
+        # CASE A: The user has edited the data and pressed APPLY / ACCEPT
         if result == QtWidgets.QDialog.DialogCode.Accepted:
-            return  
+            # Explicitly loop through and safely dismantle all active VTK/PyVista plotters
+            if hasattr(dialog, 'geo_plotters') and dialog.geo_plotters:
+                for plt in dialog.geo_plotters:
+                    try:
+                        plt.close() # Destroys the OpenGL context and releases RAM
+                    except Exception:
+                        pass
+            
+            # Wipe local references to invoke Python's Garbage Collector instantly
+            del dialog
+            return
+
+        # CASE B: User canceled or closed the window via 'X'
+        else:
+            if hasattr(dialog, 'geo_plotters') and dialog.geo_plotters:
+                for plt in dialog.geo_plotters:
+                    try:
+                        plt.close()
+                    except Exception:
+                        pass
+            del dialog
 
 ### Import and File Management
     def set_file_focus(self, key):
@@ -1978,40 +2045,39 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             elif current:
                 self.set_file_focus(current[-1])
 
-    def remove_item(self,index): # double click on file in "file_view"
+    def remove_item(self, index):
+        """
+        Removes a specific dataset from the workspace via double-click on the file view list,
+        safely cleaning up dependencies and triggering a reset if the active file is deleted.
+        """
         if not index.isValid():
             return
-        item_name= index.data()
-        if self.data_.name == item_name:
-            self.highlight_ids = []
-            self.rosa_highlight_ids = []
-            self.freq_model.setStringList([]) # empty frequency list
-            self.mo_list_model.setStringList([]) # empty MO list
-            self.mo_list_beta_model.setStringList([]) # empty MO list
-            self.input_v_min.setText("")
-            self.input_v_max.setText("")
-            # 1. 3D-Plotter (Atome) leeren
-            self.plotter.clear_actors()
             
-            # 2. empty the 2D profile canvas (energy profile or IR spectrum)
+        item_name = index.data()
+        
+        # IF-WEICHE TRIMS REDUNDANCY: If the deleted item is the currently selected one,
+        # we delegate the massive cleanup block directly to our robust rest_file_select()!
+        if self.data_ is not None and self.data_.name == item_name:
+            # Clear 3D canvas actors and 2D profile plotting vectors
+            self.plotter.clear_actors()
             self.profile_canvases[0].axes.clear()
             self.profile_canvases[0].draw()
-            #close potentially open IR Spec Dialog
-            if self.ir_dialog is not None:
-                try:
-                    self.ir_dialog.close() # Schließt das Fenster und triggert das Löschen
-                except RuntimeError:
-                    pass # Falls es bereits im Hintergrund gelöscht wurde
-                self.ir_dialog = None
             
-            # 3. Reset the GUI labels and input fields
+            # Reset standard label typography
             self.label.setText("No selection")
             self.lineEdit.setText("")
-            self.data_ = []
-            self.id = []
+            
+            # Symmetrically wipe all internal states, undo stacks, grids, and spectral windows
+            self.rest_file_select()
+            
+        # Remove the dataset entry from the core Python RAM storage
         if item_name in self.dataset_dict:
             del self.dataset_dict[item_name]
+            
+        # Mutate the Qt list model to remove the graphical row dynamically
         self.file_view.model().removeRow(index.row())
+
+        self.lineEdit.setText(f"⚠️ Dataset '{item_name}' deleted, select item to continue")
 
     def is_color_light(self, qcolor):
         # Retrieve RGB values (0-255)
@@ -2055,9 +2121,20 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
 
         self.software_select_changed('ORCA') # Reset Input Generator
 
+        # reset profile view
+        canvas = self.profile_canvases[0]
+        ax = canvas.axes
+        ax.clear()
+        canvas.figure.set_facecolor('#19135B')
+        ax.set_facecolor('#19135B')
+        canvas.draw()
+
         # rest undo/redo
         self.undo_stack = []
         self.redo_stack = []
+
+        self.data_ = None
+        self.id = None
 
         #close potentially open IR Spec Dialog
         if self.ir_dialog is not None:
@@ -2096,7 +2173,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 # Link data
                 self.data_ = dens_data
                 self.data_.esp_link = esp_data
-                self.data_.type = 'combined_esp'  # new type for combined visualization
+                self.current_mode = 'combined_esp'
                 if data_1.type in gpaw or data_2.type in gpaw:
                     self.data_.is_gpaw = True
 
@@ -2109,11 +2186,6 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.data_ = self.dataset_dict.get(item)  
         if self.data_ is None: return
 
-        # reset profile view
-        canvas = self.profile_canvases[0]
-        ax = canvas.axes
-        canvas.figure.set_facecolor('#19135B')
-        ax.set_facecolor('#19135B')
         # reset input window
         self.software_select.setCurrentText("ORCA")
         self.job_type_select.setCurrentText("opt")
@@ -2731,6 +2803,38 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         except Exception as e:
             self.lineEdit.setText(f"❌ Error loading binary session: {e}")
 
+    def erase_session(self):
+        """
+        Flushes the active workspace, clearing all computational chemistry 
+        datasets from RAM and wiping the graphical file list model symmetrically.
+        """
+        # 1. Clear the core data cache safely without dictionary mutation errors
+        self.dataset_dict.clear()
+        
+        # 2. Wipe the UI file list display model cleanly
+        if hasattr(self, 'file_view') and self.file_view.model() is not None:
+            # If using a QStandardItemModel or QStringListModel, clear() is atomic and safe
+            if hasattr(self.file_view.model(), 'clear'):
+                self.file_view.model().clear()
+            else:
+                # Fallback: remove rows from bottom to top to prevent index shifting bugs
+                model = self.file_view.model()
+                model.removeRows(0, model.rowCount())
+
+        # 3. Flush and reset the 3D canvas viewport systems completely
+        if hasattr(self, 'plotter'):
+            self.plotter.clear_actors()
+            self.plotter.set_background("#19135BED")
+            self.plotter.render()
+
+        # 4. Trigger the comprehensive master reset routine to clean up ALL models,
+        # labels, undo stacks, spectral dialogs, and tracking variables (self.data_ / self.id)
+        self.rest_file_select()
+        
+        # 5. Flash a descriptive success confirmation to the user
+        if hasattr(self, 'lineEdit'):
+            self.lineEdit.setText("🧹 Session cleared successfully. Workspace restored to a clean slate.")
+
 ###### NICS ######
     def draw_bounding_box(self, plotter, real_points, real_types):
         padding = self.b_box_padding.value()
@@ -3188,7 +3292,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.edit_bq_sym.setText('Ghost:He')
             
         elif value == "MOPAC":
-            job_type = ["opt", "force", "ts", "irc", "saddle", "locate-ts"]
+            job_type = ["opt", "force", "ts", "irc", "saddle"]
             method = ["AM1", "PM3", "PM7", "INDO"]
             basis = [""]
 
@@ -3976,7 +4080,14 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             f"successfully re-ordered, and this single step has been copied\n"
             f"to the new dataset: {temp_key}."
         )
-        
+        self.re_order_z_ma.setText("Re-order Z-Ma")
+        self.highlight_ids = []
+        self.rosa_highlight_ids = []
+        self.green_highlight_ids = []
+        self.cyan_highlight_ids = []
+        self._redraw_and_render(self.data_, reset=False)
+        self.reordering_active = False
+
         # 1. Hauptfenster im Betriebssystem nach vorne holen
         self.activateWindow()
         self.raise_()
@@ -4815,7 +4926,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.dataset_dict[self.data_.name] = self.data_
         
         # 6. RE-DRAW IN PYVISTA
-        self._redraw_and_render(self.data_, reset=False)
+        self._redraw_and_render(self.data_)
 
     def _spawn_atom_at_coordinates(self, coords, symbol,clear=True):
         """Spawn single Atom at a 3D coordinate in empty space"""
@@ -5346,6 +5457,10 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.lineEdit.setText("⚠️ Please chose one atom to replace by fragment")
             return
 
+        if len(self.data_.atom_points[self.id]) <2:
+            self.lineEdit.setText("⚠️ This operation only works with more than one atom")
+            return
+
         if not paste:
             # 1. get fragment template from the UI
             frag_name = self.frag_box.currentText()
@@ -5390,8 +5505,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         if s > 0.001:
             # cross product matrix (skew-symmetric) for Rodrigues' rotation formula
             vx = np.array([[0, -v[2], v[1]], 
-                           [v[2], 0, -v[0]], 
-                           [-v[1], v[0], 0]])
+                        [v[2], 0, -v[0]], 
+                        [-v[1], v[0], 0]])
             # Rodrigues-Formel
             R = np.eye(3) + vx + np.dot(vx, vx) * ((1 - c) / (s**2))
         else:
@@ -6259,7 +6374,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
     
     def draw_esp_cube(self):
 
-        if not hasattr(self, 'data_') or self.data_ is None or self.data_.type != 'combined_esp':
+        if not hasattr(self, 'data_') or self.data_ is None or self.current_mode != 'combined_esp':
             QMessageBox.information(self, "Error", f"Error, please select one DENS and one ESP cube")
             return
             
@@ -6439,10 +6554,12 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         total_esp, surf = result_data
         # Attach result to mesh
         surf.point_data["ESP"] = total_esp
-        v_max = np.max(np.abs(total_esp))
-        
+        #v_max = np.max(np.abs(total_esp))
+        v_max = np.max(total_esp)
+        v_min = np.min(total_esp)
+
         # Add Mesh to Plotter
-        self.mesh_args = self.prep_esp(-v_max, v_max, surf, "ESP")
+        self.mesh_args = self.prep_esp(v_min, v_max, surf, "ESP")
         mesh_args = self.mesh_args
         self.ESP_mesh = self.plotter.add_mesh(**mesh_args)
 
@@ -7244,13 +7361,16 @@ if __name__ == '__main__':
 #- group grid settings requiring user re-plot --> solved
 #- clean-up input generator, set job, basis, etc. based on 'software_select' --> solved
 #- re-implement radial pattern! (NICS) --> solved
-- hide progress bar; clean-up system messages.... --> started
+#- hide progress bar; clean-up system messages.... --> solved
+- insert magnetic shield tensor ellipsoid (small number of NICS points)
+- implement local Z-Matrix for positioning of Bq Points
+- implement *.bdf parser
 - create html multi-page manual --> started
 
 
 Roadmap for next Version:
-- insert magnetic shield tensor ellipsoid (small number of NICS points)
-- implement local Z-Matrix for positioning of Bq Points
+- use *.bdf pipeline for rendering software independent animations
+(use BatchMol to create *.bdf from  esp, mo, etc. and read with OrbVista)
 - provide NMR Spectra plot for real atoms 
 (- add '*'-logic for saved/unsaved 'new' molecules (also mind 'NEB Tool'))
 - multiple Planes in 2D Slicing
@@ -7372,8 +7492,9 @@ ORBVISTA GRAPHICAL USER INTERFACE (GUI) - MAIN MENU BAR STRUCTURE
 
 1. APP MENU (Application & Global State Control)
    Provides commands to manage the overall application lifecycle and persistent states.
-   - Save Session      : Dumps the complete state (camera view, active meshes, configs).
    - Load Session      : Restores a previously saved visualization environment.
+   - Save Session      : Dumps the complete state (camera view, active meshes, configs).
+   - Erase Session       : Erase all datasets and start from scratch
    - Open Template DB  : Loads Template Database (*.obd) in Molecule Editor Tab; 
                          user-defined template databases can be created using 'Template Editor' Tab.
    - Quit              : Safely terminates the application.

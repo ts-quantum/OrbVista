@@ -683,9 +683,6 @@ def gen_mopac(charge, mult, job, method, z_mat):
     elif job == 'saddle':
         header_1=f"{method} SADDLE CHARGE={charge} {spin}"
         z_mat_2 = "*copy and paste Z-Matrix from file-view here*"
-    elif job == 'locate-ts':
-        header_1=f"{method} LOCATE-TS CHARGE={charge} {spin}"
-        z_mat_2 = "*copy and paste Z-Matrix from file-view here*"
     header_2 = f"created with OrbVista"
 
     # 1. Ensure that z_mat is a clean string (if it is still a list).
