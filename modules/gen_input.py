@@ -335,8 +335,9 @@ psi4.molden(wfn, f'{{prefix}}.molden')"""
         task_cmd = f"""energy, wfn = psi4.frequency('{method_txt}', molecule=mol, return_wfn=True)
 
 # Generation of output files for OrbVista
-psi4.fchk(wfn, f'{{prefix}}.fchk')
-psi4.molden(wfn, f'{{prefix}}.molden')"""
+energy, wfn_en = psi4.energy('{method_txt}', molecule=mol, return_wfn=True)
+psi4.fchk(wfn_en, f'{{prefix}}.fchk')
+psi4.molden(wfn_en, f'{{prefix}}.molden')"""
     
     elif job == "ts":
         ts_block = f"'opt_type': 'ts', # switch to TS mode\n'full_hess_every': 0 # calculate HESS at beginning"
@@ -352,6 +353,10 @@ psi4.molden(wfn, f'{{prefix}}.molden')"""
 energy, wfn = psi4.optimize('{method_txt}', molecule=mol, return_wfn=True)
 wfn.molecule().save_xyz_file(f'{{prefix}}_final.xyz', True)
 
+# Generation of output files for OrbVista
+psi4.fchk(wfn, f'{{prefix}}.fchk')
+psi4.molden(wfn, f'{{prefix}}.molden')
+
 wfn.to_file('opt.npy') # temporarily save wfn to file
 
 # FREQ Calculation
@@ -361,10 +366,7 @@ psi4.set_options({{
     'guess': 'read'
 }})
 energy, wfn = psi4.frequency('{method_txt}', molecule=mol, return_wfn=True)
-
-# Generation of output files for OrbVista
-psi4.fchk(wfn, f'{{prefix}}.fchk')
-psi4.molden(wfn, f'{{prefix}}.molden')"""
+"""
 
     elif job == 'properties':
         task_cmd = f"""# Single Point

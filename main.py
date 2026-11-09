@@ -410,6 +410,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.software_select.currentTextChanged.connect(self.software_select_changed)
         self.software_select_changed('ORCA')
 
+        self.charge.valueChanged.connect(self._update_multiplicity_on_charge_change)
+
         # Init tabWidget / stackedWidget
         self.tabWidget.setCurrentIndex(0)
         self.stackedWidget.setCurrentIndex(0)
@@ -3261,6 +3263,33 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.plotter.add_mesh(self.combined_arrows, **self.arrow_mesh_config)
         
 ##### Input Editor 
+    def _update_multiplicity_on_charge_change(self, new_charge_val):
+        """
+        Slot triggered when the molecular charge spinbox changes. Recalculates
+        the spin multiplicity dynamically via gen_formula and updates the UI.
+        """
+        # 1. Sanity check: Ensure atomic data is actually loaded in the active viewport
+        if self.data_ is None or self.id is None:
+            return
+
+        try:
+            # 2. Extract active atom types
+            active_types = self.data_.atom_types[self.id]
+            
+            # 3. Call your core formula engine (it will read the fresh 'charge' value internally)
+            # We unpack the tuple directly and safely grab the second element (multiplicity)
+            _, calculated_mult = self.gen_formula(active_types)
+            
+            # 4. Update the multiplicity spinbox safely
+            # We block signals temporarily to prevent any potential circular event ping-pong
+            self.mult.blockSignals(True)
+            self.mult.setValue(int(calculated_mult))
+            self.mult.blockSignals(False)
+            
+        except Exception as e:
+            if hasattr(self, 'lineEdit'):
+                self.lineEdit.setText(f"⚠️ Multiplicity auto-update failed: {str(e)}")
+
     def software_select_changed(self, value):
         """
         Dynamically synchronizes Job Type, Method, and Basis ComboBoxes.
@@ -5701,9 +5730,11 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             else:
                 formula += sym
         # calculate Mult
+        charge = self.charge.value()
         n_el = 0
         for a_n, q in zip(atom_num, quant):
-            if int(a_n) >0: n_el += int(a_n) * int(q) 
+            if int(a_n) > 0: n_el += int(a_n) * int(q) 
+        n_el += charge
         if formula == "O2":
             mult = 3
         else:
@@ -6551,24 +6582,31 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
 
     def on_esp_finished(self, result_data):
         """This function is called after calculation is finished"""
-        total_esp, surf = result_data
-        # Attach result to mesh
-        surf.point_data["ESP"] = total_esp
-        #v_max = np.max(np.abs(total_esp))
-        v_max = np.max(total_esp)
-        v_min = np.min(total_esp)
+        try:
+            total_esp, surf = result_data
+            # Attach result to mesh
+            surf.point_data["ESP"] = total_esp
+            #v_max = np.max(np.abs(total_esp))
+            v_max = np.max(total_esp)
+            v_min = np.min(total_esp)
 
-        # Add Mesh to Plotter
-        self.mesh_args = self.prep_esp(v_min, v_max, surf, "ESP")
-        mesh_args = self.mesh_args
-        self.ESP_mesh = self.plotter.add_mesh(**mesh_args)
+            # Add Mesh to Plotter
+            self.mesh_args = self.prep_esp(v_min, v_max, surf, "ESP")
+            mesh_args = self.mesh_args
+            self.ESP_mesh = self.plotter.add_mesh(**mesh_args)
 
-        self.progressBar.setRange(0, 100)
-        self.progressBar.setValue(100)
-        self.progressBar.setVisible(False)
-        self.abort.setVisible(False)
-        self.lineEdit.setText(f"✅ ESP Calculation finished after {time.time() - self.start_time:.2f}s")
-        
+            self.progressBar.setRange(0, 100)
+            self.progressBar.setValue(100)
+            self.progressBar.setVisible(False)
+            self.abort.setVisible(False)
+            self.lineEdit.setText(f"✅ ESP Calculation finished after {time.time() - self.start_time:.2f}s")
+        except Exception as e:
+            self.progressBar.setRange(0, 100)
+            self.progressBar.setValue(100)
+            self.progressBar.setVisible(False)
+            self.abort.setVisible(False)
+            self.lineEdit.setText(f"❌ Error during ESP Calculation: {e}")
+
     def abort_worker(self):  # one abort button for all ThreadWorker: 'esp', 'cube', 'freq'
         """Checks all potential threads and kills the one that is currently running."""
         # 1. Find which thread is currently active
@@ -7364,15 +7402,18 @@ if __name__ == '__main__':
 #- hide progress bar; clean-up system messages.... --> solved
 - insert magnetic shield tensor ellipsoid (small number of NICS points)
 - implement local Z-Matrix for positioning of Bq Points
-- implement *.bdf parser
 - create html multi-page manual --> started
 
 
 Roadmap for next Version:
+- implement *.bdf parser
 - use *.bdf pipeline for rendering software independent animations
 (use BatchMol to create *.bdf from  esp, mo, etc. and read with OrbVista)
+(implement as separate window; listbox with all steps in bdf, selections
+for cmap, opacity, clim etc., export options: mp4, glb, inc)
 - provide NMR Spectra plot for real atoms 
 (- add '*'-logic for saved/unsaved 'new' molecules (also mind 'NEB Tool'))
+- implement 'add monitor' for bond parameters, incl. export
 - multiple Planes in 2D Slicing
 - animate and export (mp4, povray, blender) iso value sweep
 - animate and export (mp4, povray, blender) 2D Slicing, like CT Scan

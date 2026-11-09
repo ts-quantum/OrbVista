@@ -7,7 +7,7 @@
     <x>0</x>
     <y>0</y>
     <width>1073</width>
-    <height>723</height>
+    <height>751</height>
    </rect>
   </property>
   <property name="windowTitle">
@@ -66,7 +66,7 @@
      <enum>QTabWidget::Rounded</enum>
     </property>
     <property name="currentIndex">
-     <number>0</number>
+     <number>3</number>
     </property>
     <widget class="QWidget" name="mol_editor">
      <attribute name="title">
@@ -1380,7 +1380,7 @@ Opacity %</string>
     <property name="geometry">
      <rect>
       <x>640</x>
-      <y>640</y>
+      <y>670</y>
       <width>401</width>
       <height>20</height>
      </rect>
@@ -1393,7 +1393,7 @@ Opacity %</string>
     <property name="geometry">
      <rect>
       <x>410</x>
-      <y>640</y>
+      <y>670</y>
       <width>113</width>
       <height>21</height>
      </rect>
@@ -1405,18 +1405,21 @@ Opacity %</string>
       <x>290</x>
       <y>610</y>
       <width>571</width>
-      <height>20</height>
+      <height>51</height>
      </rect>
     </property>
     <property name="text">
      <string>System Message</string>
+    </property>
+    <property name="wordWrap">
+     <bool>true</bool>
     </property>
    </widget>
    <widget class="QLabel" name="geo_label">
     <property name="geometry">
      <rect>
       <x>290</x>
-      <y>640</y>
+      <y>670</y>
       <width>111</width>
       <height>16</height>
      </rect>
