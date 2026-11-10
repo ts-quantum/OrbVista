@@ -371,14 +371,14 @@ energy, wfn = psi4.frequency('{method_txt}', molecule=mol, return_wfn=True)
     elif job == 'properties':
         task_cmd = f"""# Single Point
 energy, wfn = psi4.energy('{method_txt}', molecule=mol, return_wfn=True)
-psi4.fchk(wfn, f'{{prefix}}_freq.fchk')
-psi4.molden(wfn, f'{{prefix}}_freq.molden')
+psi4.fchk(wfn, f'{{prefix}}.fchk')
+psi4.molden(wfn, f'{{prefix}}.molden')
 
 #CUBE JOB
 psi4.set_options({{
      'g_convergence': 'gau_tight',
      'cubeprop_tasks': ['esp','density','orbitals'],
-     'cubeprop_orbitals': [8, 9, 10]],  # enter orbital numbers
+     'cubeprop_orbitals': [8, 9, 10],  # enter orbital numbers
      'cubic_grid_overage': [4.0, 4.0, 4.0 ], # buffer around molecule
      'cubic_grid_spacing': [0.2, 0.2, 0.2 ]
 }})
@@ -422,7 +422,7 @@ psi4.set_options({{
         n_atms = len(indented_xyz.splitlines())
         psi4_api_text = f"""import psi4
 from ase import io
-import io
+import io as sys_io
 from ase.io import read
 from ase.mep import NEB
 from ase.optimize import BFGS
@@ -433,15 +433,15 @@ xyz_string_1 = (\"\"\" {n_atms}
 
 {indented_xyz}
 \"\"\")
-mol_obj_1 = io.StringIO(xyz_string_1)
+mol_obj_1 = sys_io.StringIO(xyz_string_1.strip())
 initial = read(mol_obj_1, format="xyz")
 # Final Geometry
-xyz_string_2 = (\"\"\" # Enter Number of Atoms
+xyz_string_2 = (\"\"\" {n_atms}
 
 # paste xyz Geometry here
 # or use "final = io.read('your_final_geo.xyz')"
 \"\"\")
-mol_obj_2 = io.StringIO(xyz_string_2)
+mol_obj_2 = sys_io.StringIO(xyz_string_2.strip())
 final = read(mol_obj_2, format="xyz")
 
 # --- 2. Create the Band (Images) ---
@@ -458,7 +458,7 @@ neb.interpolate(method='idpp')
 calc_params = {{
     'method': '{method_txt}',
     'basis': '{basis}',
-    'memory': '{mem}',
+    'memory': '{mem} Mb',
     'num_threads': {n_proc},
     'reference': '{ref}',
     'charge': '{charge}',
@@ -481,7 +481,7 @@ io.write('neb_final_path.xyz', final_path, columns=['symbols', 'positions'])"""
         n_atms = len(indented_xyz.splitlines())
         psi4_api_text = f"""import psi4
 from ase import io
-import io
+import io as sys_io
 from ase.io import read
 from ase.calculators.psi4 import Psi4
 from ase.optimize import FIRE
@@ -489,16 +489,17 @@ from ase.vibrations import Vibrations
 import numpy as np
 
 xyz_string = (\"\"\" {n_atms}
-
+#### comment line ######
 {indented_xyz}
 \"\"\")
 
 # Set up method and molecule 
-mol_obj = io.StringIO(xyz_string)
+mol_obj = sys_io.StringIO(xyz_string.strip())
 atoms = read(mol_obj, format="xyz")
-calc = Psi4(method='{method_txt}', basis='{basis}', num_threads={n_proc}, memory='{mem}',
+calc = Psi4(method='{method_txt}', basis='{basis}', num_threads={n_proc}, memory='{mem} Mb',
             reference='{ref}', charge='{charge}', multiplicity='{mult}'
 )
+atoms.calc = calc
 
 # --- 2. Identify the Reaction Mode (Imaginary Frequency) ---
 vib = Vibrations(atoms, name='ts_vib')
@@ -519,7 +520,7 @@ atoms_bwd.calc = calc
 opt_bwd = FIRE(atoms_bwd, trajectory='irc_backward.traj')
 opt_bwd.run(fmax=0.05, steps=50)
 
-# --- 5. Final Export for MolAlign ---
+# --- 5. Final Export  ---
 fwd_path = io.read('irc_forward.traj', index=':')
 bwd_path = io.read('irc_backward.traj', index=':')
 

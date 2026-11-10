@@ -1025,7 +1025,7 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
             self.mouse_start_pos = None
             # Disable PyVista's default camera controls
             plotter.iren.interactor.SetInteractorStyle(None) 
-            self.lineEdit.setText("ℹ️ Overlay: Grab Mode (M). Drag mouse to move. Enter to apply.")
+            self.lineEdit.setText("ℹ️ Overlay: Grab Mode (M). Press X,Y,Z to lock axis. Drag mouse to move. Enter to apply.")
             return
 
         elif key_text == 'r':
@@ -1033,7 +1033,7 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
             self.axis_lock = None
             self.mouse_start_pos = None
             plotter.iren.interactor.SetInteractorStyle(None)
-            self.lineEdit.setText("ℹ️ Overlay: Rotate Mode (R). Press X,Y,Z to lock axis. Drag mouse.")
+            self.lineEdit.setText("ℹ️ Overlay: Rotate Mode (R). Press X,Y,Z to lock axis. Drag mouse to rotate. Enter to apply.")
             return
 
         # Axis locks, matching the main GUI
@@ -1063,55 +1063,105 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
             return
 
         plotter = self.geo_plotters[2]
-        
+
+        # prevents camera view from jumping
+        saved_cpos = plotter.camera_position
+
         if self.mouse_start_pos is None:
             self.mouse_start_pos = mouse_pos
             return
 
-        # Calculate the mouse displacement delta
+        # 1. Calculate the mouse displacement delta
+        # Notice: We do NOT overwrite self.mouse_start_pos here anymore for the R-mode!
         dx = mouse_pos[0] - self.mouse_start_pos[0]
         dy = mouse_pos[1] - self.mouse_start_pos[1]
-        self.mouse_start_pos = mouse_pos
 
-        # Control the sensitivity
-        factor = 0.02 if self.transform_mode == 'M' else 0.5 
+        # Fetch camera parameters for synchronized viewport operations
+        camera = plotter.camera
+        direction = np.array(camera.focal_point) - np.array(camera.position)
+        direction_norm = direction / np.linalg.norm(direction)
+        view_up = np.array(camera.up)
+        view_right = np.cross(direction_norm, view_up)
+        view_right /= np.linalg.norm(view_right)
 
-        # --- MODE M: TRANSLATION ---
+        # --- MODE M: TRANSLATION (Inkrementell, funktioniert super!) ---
         if self.transform_mode == 'M':
-            trans_vector = np.array([dx * factor, dy * factor, 0.0])
+            # For translation, we still need step-by-step movement, so we update the start pos
+            self.mouse_start_pos = mouse_pos
+            factor = 0.03
             
-            # Apply the axis lock
+            trans_vector = dx * factor * view_right + dy * factor * view_up
             if self.axis_lock == 'X': trans_vector = np.array([dx * factor, 0.0, 0.0])
             elif self.axis_lock == 'Y': trans_vector = np.array([0.0, dy * factor, 0.0])
             elif self.axis_lock == 'Z': trans_vector = np.array([0.0, 0.0, dy * factor])
 
             for actor in self.yellow_actors:
-                # 1. Get the current 4x4 matrix as a NumPy array
                 matrix = np.array(actor.user_matrix)
-                
-                # 2. Translations are in the last column (index 3) for rows 0, 1, and 2
                 matrix[0, 3] += trans_vector[0]
-                matrix[1, 3] += trans_vector[1]
-                matrix[2, 3] += trans_vector[2]
-                
-                # 3. Pass the modified array back to PyVista
+                matrix[1, 3] += trans_vector[2]  # Keep your verified coordinate mapping here
+                matrix[2, 3] += trans_vector[1]
                 actor.user_matrix = matrix
 
-
-        # --- MODE D: ROTATION ---
+        # --- MODE R: ROTATION (HYBRID CUMULATIVE NUMPY MATRIX BLOCKS) ---
         elif self.transform_mode == 'R':
-            angle = dx * factor
-            rot_axis = [0.0, 0.0, 1.0] # Default: rotate around the viewing axis (screen Z)
+            factor = 0.02
+            # 1. Direct step-by-step delta angle (immediate direction reversal!)
+            angle_rad = dx * factor
             
-            # Because the molecule is pre-aligned, 'X' rotates it around its principal long axis.
-            if self.axis_lock == 'X': rot_axis = [1.0, 0.0, 0.0]
-            elif self.axis_lock == 'Y': rot_axis = [0.0, 1.0, 0.0]
-            elif self.axis_lock == 'Z': rot_axis = [0.0, 0.0, 1.0]
+            # Default: Rotate around hardware camera view axis (Screen-Z)
+            rot_axis = direction_norm
+            if self.axis_lock == 'X': rot_axis = np.array([1.0, 0.0, 0.0])
+            elif self.axis_lock == 'Y': rot_axis = np.array([0.0, 1.0, 0.0])
+            elif self.axis_lock == 'Z': rot_axis = np.array([0.0, 0.0, 1.0])
 
-            for actor in self.yellow_actors:
-                actor.user_matrix = np.eye(4) # Reset the base matrix if necessary
-                actor.SetOrigin(0.0, 0.0, 0.0)
-                actor.RotateWXYZ(angle, rot_axis[0], rot_axis[1], rot_axis[2])
+            # 2. Extract global center from the actors context safely
+            if self.yellow_actors:
+                all_centers = [np.array(act.GetCenter()) for act in self.yellow_actors]
+                global_center = np.mean(all_centers, axis=0)
+                
+                # 3. Build a flawless mathematical 3x3 Rodrigues rotation matrix in NumPy
+                u = rot_axis / np.linalg.norm(rot_axis)
+                ux = np.array([
+                    [0.0, -u[2], u[1]], 
+                    [u[2], 0.0, -u[0]], 
+                    [-u[1], u[0], 0.0]
+                ])
+                # Core rotation operator
+                R_3x3 = np.eye(3) + np.sin(angle_rad) * ux + (1.0 - np.cos(angle_rad)) * np.dot(ux, ux)
+                
+                # Expand to a full affine 4x4 VTK-compliant transformation matrix
+                R_4x4 = np.eye(4)
+                R_4x4[0:3, 0:3] = R_3x3
+
+                # 4. Apply the rotation localized around the shared global molecular center
+                for actor in self.yellow_actors:
+                    # Fetch the active cumulative state matrix from the C++ layer
+                    current_matrix = np.array(actor.user_matrix)
+                    
+                    # Shift translation to local origin, multiply rotation, and shift back
+                    T_center = np.eye(4)
+                    T_center[0:3, 3] = -global_center
+                    
+                    T_return = np.eye(4)
+                    T_return[0:3, 3] = global_center
+                    
+                    # Accumulate transformation safely in NumPy without C++ rounding degradation!
+                    new_matrix = T_return @ R_4x4 @ T_center @ current_matrix
+                    
+                    # Pass the fresh state back to the VTK layer instantly
+                    actor.user_matrix = new_matrix
+
+            # 5. CRITICAL: Reset the start position to the current mouse position!
+            # This enables instant direction reversal when you wiggle the mouse!
+            self.mouse_start_pos = mouse_pos
+
+        try: 
+            # Here we override any drift calculated by VTK
+            plotter.camera_position = saved_cpos     
+        except:
+            pass    
+        # Prevents VTK from jittering the clipping plane on the subsequent render
+        plotter.camera.reset_clipping_range()
 
         plotter.render()
 
