@@ -1055,21 +1055,28 @@ def parse_psi4_output(file_path):
 
         if in_coord_block:
             tokens = stripped.split()
+
+            # Ignore table headers and separator lines while still inside the block
+            if "CENTER" in stripped.upper() or stripped.startswith('---'):
+                continue
             
             # Check if this is a valid Psi4 atom coordinate line
             # e.g. "N   0.501811280218    -1.321899398670    -0.000065436869    ..."
-            if len(tokens) >= 4 and tokens[0] in SYMBOL_TO_Z and "CENTER" not in tokens[0].upper():
-                sym = tokens[0]
+            if len(tokens) >= 4 and "CENTER" not in tokens[0].upper():
+                raw_sym = tokens[0].capitalize()
                 # Remove any numerical suffixes from the symbol (e.g. C1 -> C)
-                sym = re.match(r"([A-Z][a-z]?)", sym).group(1) if re.match(r"([A-Z][a-z]?)", sym) else sym
-                z_val = SYMBOL_TO_Z.get(sym, 0)
+                match = re.match(r"^([A-Z][a-z]?)", raw_sym)
+                sym = match.group(1) if match else raw_sym
+
+                if sym in SYMBOL_TO_Z:
+                    z_val = SYMBOL_TO_Z.get(sym, 0)
                 
-                try:
-                    coords = [float(tokens[1]), float(tokens[2]), float(tokens[3])]
-                    step_types.append(z_val)
-                    step_points.append(coords)
-                except ValueError:
-                    pass
+                    try:
+                        coords = [float(tokens[1]), float(tokens[2]), float(tokens[3])]
+                        step_types.append(z_val)
+                        step_points.append(coords)
+                    except ValueError:
+                        pass
                 continue
             
             # === THE SECURED TERMINATION GUARD ===
@@ -1168,25 +1175,28 @@ def parse_psi4_frequencies(file_path):
                 continue
                 
             tokens = stripped.split()
-            if len(tokens) >= 4 and tokens[0] in SYMBOL_TO_Z:
-                sym = tokens[0].upper()
-                sym = re.match(r"([A-Z][a-z]?)", sym).group(1) if re.match(r"([A-Z][a-z]?)", sym) else sym
-                z_val = SYMBOL_TO_Z.get(sym, 0)
+            if len(tokens) >= 4 and tokens[0]:
+                raw_sym = tokens[0].capitalize()
                 
-                try:
-                    raw_x = float(tokens[1])
-                    raw_y = float(tokens[2])
-                    raw_z = float(tokens[3])
-                    
-                    if is_bohr:
-                        raw_x *= 0.52917721
-                        raw_y *= 0.52917721
-                        raw_z *= 0.52917721
+                match = re.match(r"^([A-Z][a-z]?)", raw_sym)
+                sym = match.group(1) if match else raw_sym
+                if sym in SYMBOL_TO_Z:
+                    z_val = SYMBOL_TO_Z.get(sym, 0)
+                
+                    try:
+                        raw_x = float(tokens[1])
+                        raw_y = float(tokens[2])
+                        raw_z = float(tokens[3])
                         
-                    step_types.append(z_val)
-                    step_points.append([raw_x, raw_y, raw_z])
-                except (ValueError, IndexError):
-                    pass
+                        if is_bohr:
+                            raw_x *= 0.52917721
+                            raw_y *= 0.52917721
+                            raw_z *= 0.52917721
+                            
+                        step_types.append(z_val)
+                        step_points.append([raw_x, raw_y, raw_z])
+                    except (ValueError, IndexError):
+                        pass
 
         # =====================================================================
         # 2. FREQUENCIES, INTENSITIES, AND VECTORS (relative modes starting at 0)
@@ -1233,27 +1243,32 @@ def parse_psi4_frequencies(file_path):
                 continue
 
             # INDEX FIX FOR THE VECTOR SCAN:
-            # tokens[0] is the ID (e.g. "1"), tokens[1] is the element (e.g. "C")
-            if len(tokens) >= 5 and tokens[0].isdigit() and tokens[1] in SYMBOL_TO_Z:
-                start_val_idx = 2
-                
-                for col_idx, real_mode_num in enumerate(current_modes):
-                    r_id = start_id_for_block + col_idx  # zero-based key for your main program!
+            # tokens[0] is the ID (e.g. "1"), tokens[1] is the element (e.g. "C" or "CL")
+            if len(tokens) >= 5 and tokens[0].isdigit():
+                raw_sym = tokens[1].capitalize()
+                match = re.match(r"^([A-Z][a-z]?)", raw_sym)
+                sym = match.group(1) if match else raw_sym
+
+                if sym in SYMBOL_TO_Z:
+                    start_val_idx = 2
                     
-                    if len(modes_dict[r_id]) <= atom_index:
-                        modes_dict[r_id].append([0.0, 0.0, 0.0])
+                    for col_idx, real_mode_num in enumerate(current_modes):
+                        r_id = start_id_for_block + col_idx  # zero-based key for your main program!
+                        
+                        if len(modes_dict[r_id]) <= atom_index:
+                            modes_dict[r_id].append([0.0, 0.0, 0.0])
+                        
+                        try:
+                            # Jede Mode belegt 3 Spalten (dx, dy, dz) nebeneinander
+                            idx = start_val_idx + (col_idx * 3)
+                            dx = float(tokens[idx])
+                            dy = float(tokens[idx + 1])
+                            dz = float(tokens[idx + 2])
+                            modes_dict[r_id][atom_index] = [dx, dy, dz]
+                        except (ValueError, IndexError):
+                            pass
                     
-                    try:
-                        # Jede Mode belegt 3 Spalten (dx, dy, dz) nebeneinander
-                        idx = start_val_idx + (col_idx * 3)
-                        dx = float(tokens[idx])
-                        dy = float(tokens[idx + 1])
-                        dz = float(tokens[idx + 2])
-                        modes_dict[r_id][atom_index] = [dx, dy, dz]
-                    except (ValueError, IndexError):
-                        pass
-                
-                atom_index += 1
+                    atom_index += 1
                 
             if stripped.startswith('---') and atom_index > 0:
                 pass

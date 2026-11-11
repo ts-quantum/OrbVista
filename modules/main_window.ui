@@ -1972,7 +1972,7 @@ Opacity %</string>
   </action>
   <action name="actionerase_session">
    <property name="text">
-    <string>Erase Session</string>
+    <string>Clear Session</string>
    </property>
   </action>
  </widget>

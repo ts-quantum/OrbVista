@@ -265,7 +265,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         # File & Session Operations
         self.actionload_session.setText("📂 Load Session")
         self.actionsave_session.setText("💾 Save Session")
-        self.actionerase_session.setText("✨ Erase Session")
+        self.actionerase_session.setText("✨ Clear Session")
         self.actionopen_DB.setText("🗄️ Open Fragment Database")
         self.actionQuit.setText("❌ Quit Application")
         
@@ -3311,7 +3311,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.edit_bq_sym.setText('bqH')
 
         elif value == "Psi4 (Input File)":
-            job_type = ["opt", "freq", "ts", "opt/freq", "irc"]
+            job_type = ["opt", "freq", "ts", "opt/freq", "irc", "properties"]
             
         elif value == "Psi4 (Python API)":
             job_type = ["opt", "freq", "ts", "opt/freq", "irc", "neb", "properties"]
@@ -7535,7 +7535,7 @@ ORBVISTA GRAPHICAL USER INTERFACE (GUI) - MAIN MENU BAR STRUCTURE
    Provides commands to manage the overall application lifecycle and persistent states.
    - Load Session      : Restores a previously saved visualization environment.
    - Save Session      : Dumps the complete state (camera view, active meshes, configs).
-   - Erase Session       : Erase all datasets and start from scratch
+   - Clear Session       : Erase all datasets and start from scratch
    - Open Template DB  : Loads Template Database (*.obd) in Molecule Editor Tab; 
                          user-defined template databases can be created using 'Template Editor' Tab.
    - Quit              : Safely terminates the application.

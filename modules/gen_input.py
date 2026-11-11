@@ -90,7 +90,6 @@ def gen_nwchem(mem, n_proc, charge, mult, job, method, basis, xyz_string, bq_sym
     basis_block = f"basis\n * library {basis} \nend"
     end_geom = ""
     neb_block = ""
-    geom_name = '"startgeom"' if job == "neb" else ""
     if job == "opt":
         task_line = f"task {theory} optimize"
     elif job == "freq":
@@ -103,7 +102,7 @@ def gen_nwchem(mem, n_proc, charge, mult, job, method, basis, xyz_string, bq_sym
     elif job == "irc":
         task_line = f"task {theory} irc" # The DFT block may require additional settings.
     elif job == "neb":
-        end_geom = f"geometry endgeom units angstroms noautoz\n*copy geometry from fileview here*\nend "
+        end_geom = f"geometry endgeom units angstroms noautoz\n*paste geometry from fileview here*\nend "
         neb_block = f"neb\n nbeads 20\n kbeads 1.0\n stepsize 1.0\n maxiter 30\nend"
         task_line = f"task {theory} neb ignore"
     elif job == "nics":
@@ -199,10 +198,13 @@ charge {charge}
 {theory_block}
 {property_block}
 {dont_verify}
-geometry {geom_name} units angstroms noautoz 
+geometry units angstroms noautoz 
 {xyz_string}end
+
 {end_geom}
+
 {basis_block}
+
 {neb_block}
 
 {task_line}
@@ -235,6 +237,8 @@ def gen_psi4_file(mem, n_proc, charge, mult, job, method, basis, xyz_string):
         task_cmd = f"""set {{
     basis {basis}
     reference {ref}
+    geom_maxiter 100
+    maxiter 120
 }}
 nrg = optimize('{method_txt}')"""
 
@@ -251,6 +255,8 @@ nrg = frequencies('{method_txt}')"""
     basis {basis}
     reference {ref}   
     opt_type         ts
+    geom_maxiter 100
+    maxiter 120
 }}
 nrg = optimize('{method_txt}')"""
 
@@ -259,6 +265,8 @@ nrg = optimize('{method_txt}')"""
     basis {basis}
     reference {ref}
     T           298.15
+    geom_maxiter 100
+    maxiter 120
 }}
 nrg = optimize('{method_txt}')
 nrg = frequencies('{method_txt}')"""
@@ -267,9 +275,8 @@ nrg = frequencies('{method_txt}')"""
         task_cmd = f"""set {{
     basis {basis}
     reference {ref}
-    irc_direction forward      # Options: forward, backward, or both
+    irc_direction forward      # Options: forward, backward
     irc_step_size 0.2          
-    irc_stop      tight 
 }}
 
 set hessian_write true
@@ -277,9 +284,28 @@ nrg = frequencies('{method_txt}')
 
 optimize('{method_txt}', engine='optking', mode='irc')"""
 
+    elif job == "properties":
+        task_cmd = f"""set {{
+            basis {basis}
+            reference {ref}
+            # define tasks
+            cubeprop_tasks ['density', 'esp', 'orbitals']
+            # select orbital numbers
+            cubeprop_orbitals [10, 11]
+            # define grid parameters
+            cubic_grid_spacing [0.15, 0.15, 0.15]
+            cubic_grid_overage [4.0, 4.0, 4.0]
+        }}
+        
+nrg, wfn = energy('{method_txt}', return_wfn = True)
+        
+cubeprop(wfn)
+molden(wfn, 'job.molden')
+fchk(wfn, 'job.fchk')"""
+        
 
     # 2. Memory format and template assembly
-    if job in {'opt', 'freq', 'ts', 'opt/freq', 'irc'}:
+    if job in {'opt', 'freq', 'ts', 'opt/freq', 'irc', 'properties'}:
         psi4_input = f"""# Created with OrbVista
 memory {mem} MB
 set_num_threads({n_proc})
