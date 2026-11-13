@@ -109,6 +109,8 @@ class Ui_MainWindow(object):
         self.actionNICS.setObjectName(u"actionNICS")
         self.actionerase_session = QAction(MainWindow)
         self.actionerase_session.setObjectName(u"actionerase_session")
+        self.actionTensor_Plot = QAction(MainWindow)
+        self.actionTensor_Plot.setObjectName(u"actionTensor_Plot")
         self.centralwidget = QWidget(MainWindow)
         self.centralwidget.setObjectName(u"centralwidget")
         self.file_view = QListView(self.centralwidget)
@@ -801,6 +803,7 @@ class Ui_MainWindow(object):
         self.menuPlot.addAction(self.action_draw_spin_mapped)
         self.menuPlot.addSeparator()
         self.menuPlot.addAction(self.actionNICS)
+        self.menuPlot.addAction(self.actionTensor_Plot)
         self.menuExport.addAction(self.save_xyz)
         self.menuExport.addAction(self.save_mopac)
         self.menuExport.addSeparator()
@@ -818,7 +821,7 @@ class Ui_MainWindow(object):
 
         self.retranslateUi(MainWindow)
 
-        self.tabWidget.setCurrentIndex(0)
+        self.tabWidget.setCurrentIndex(3)
         self.stackedWidget.setCurrentIndex(0)
         self.mo_tab.setCurrentIndex(0)
 
@@ -871,7 +874,8 @@ class Ui_MainWindow(object):
 #endif // QT_CONFIG(tooltip)
         self.actionFreq_Anim_mp4.setText(QCoreApplication.translate("MainWindow", u"Freq-Anim mp4", None))
         self.actionNICS.setText(QCoreApplication.translate("MainWindow", u"Nucleus Independent Chemical Shift", None))
-        self.actionerase_session.setText(QCoreApplication.translate("MainWindow", u"Erase Session", None))
+        self.actionerase_session.setText(QCoreApplication.translate("MainWindow", u"Clear Session", None))
+        self.actionTensor_Plot.setText(QCoreApplication.translate("MainWindow", u"Tensor Plot", None))
         self.label_2.setText(QCoreApplication.translate("MainWindow", u"Select File", None))
         self.formula_label.setText(QCoreApplication.translate("MainWindow", u"Formula", None))
         self.delete_atom.setText(QCoreApplication.translate("MainWindow", u"Delete Atom(s)", None))

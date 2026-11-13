@@ -1695,6 +1695,8 @@ Opacity %</string>
     <addaction name="separator"/>
     <addaction name="actionLoad_molden_file"/>
     <addaction name="actionLoad_fchk_file"/>
+    <addaction name="separator"/>
+    <addaction name="actionLoad_BDF"/>
    </widget>
    <widget class="QMenu" name="menuAnalysis">
     <property name="title">
@@ -1702,6 +1704,7 @@ Opacity %</string>
     </property>
     <addaction name="action2d_slicing"/>
     <addaction name="actionNEB_Tool"/>
+    <addaction name="actionBDF_Viewer"/>
    </widget>
    <widget class="QMenu" name="menuApp">
     <property name="title">
@@ -1729,6 +1732,7 @@ Opacity %</string>
     <addaction name="action_draw_spin_mapped"/>
     <addaction name="separator"/>
     <addaction name="actionNICS"/>
+    <addaction name="actionTensor_Plot"/>
    </widget>
    <widget class="QMenu" name="menuExport">
     <property name="title">
@@ -1973,6 +1977,21 @@ Opacity %</string>
   <action name="actionerase_session">
    <property name="text">
     <string>Clear Session</string>
+   </property>
+  </action>
+  <action name="actionTensor_Plot">
+   <property name="text">
+    <string>NICS Tensor Representation</string>
+   </property>
+  </action>
+  <action name="actionBDF_Viewer">
+   <property name="text">
+    <string>BDF Viewer</string>
+   </property>
+  </action>
+  <action name="actionLoad_BDF">
+   <property name="text">
+    <string>Load BDF</string>
    </property>
   </action>
  </widget>

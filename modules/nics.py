@@ -603,3 +603,71 @@ def plot_nics_data(types, points, surface, modus, nics_tensor, nics_data):
 
     return fine_plane, scalar_title, min(nics_array), max(nics_array), visual_objects
 
+def plot_tensor(types, points, tensor_list, scale=1.0):
+    """
+    Generates 3D PyVista ellipsoid meshes representing NICS shielding tensors
+    at dummy (Bq) positions, colored by directional eigenvalue interpolation.
+    """
+    # Filter for dummy (Bq) ghost atoms
+    nics_mask = np.array(types) <= 0
+    nics_points = points[nics_mask]
+    
+    ellipsoid_mesh = []
+    all_eigenvalues = []  # Collect all signed eigenvalues for global min/max scaling
+    
+    for i in range(len(nics_points)):
+        center = nics_points[i]
+        # Convert magnetic shielding tensor (sigma) to NICS convention (-sigma)
+        T_raw = -1.0 * np.array(tensor_list[i])
+        
+        # 1. Symmetrize the tensor and compute eigenvalues and eigenvectors
+        T_sym = 0.5 * (T_raw + T_raw.T)
+        eigenval, eigenvec = np.linalg.eigh(T_sym)
+        all_eigenvalues.extend(eigenval)
+        
+        # 2. Enforce a right-handed coordinate system to prevent mesh reflection
+        if np.linalg.det(eigenvec) < 0:
+            eigenvec[:, 0] *= -1
+
+        # 3. Compute normalized, strictly positive semi-axes radii for geometry
+        s = np.sum(np.abs(eigenval))
+        if s < 1e-8:
+            s = 1.0  # Guard against division by zero
+            
+        r_x = max((np.abs(eigenval[0]) / s) * scale, 1e-4)
+        r_y = max((np.abs(eigenval[1]) / s) * scale, 1e-4)
+        r_z = max((np.abs(eigenval[2]) / s) * scale, 1e-4)
+
+        # 4. Generate a standard ellipsoid centered at the local origin (0, 0, 0)
+        ellipsoid = pv.ParametricEllipsoid(
+            xradius=r_x, yradius=r_y, zradius=r_z,
+            center=(0.0, 0.0, 0.0),
+            u_res=40, v_res=40
+        )
+
+        # 5. Directional color interpolation (computed in local origin coordinates)
+        pts = ellipsoid.points
+        w_x = (pts[:, 0] / r_x) ** 2
+        w_y = (pts[:, 1] / r_y) ** 2
+        w_z = (pts[:, 2] / r_z) ** 2
+        
+        # Assign interpolated tensor scalar values to each surface vertex
+        tensor_scalars = w_x * eigenval[0] + w_y * eigenval[1] + w_z * eigenval[2]
+        ellipsoid.point_data["NICS_Tensor"] = tensor_scalars
+
+        # 6. Build 4x4 affine transformation matrix for rotation and translation
+        T_mat = np.eye(4)
+        T_mat[0:3, 0:3] = eigenvec
+        T_mat[0:3, 3] = center
+        
+        ellipsoid.transform(T_mat, inplace=True)
+        ellipsoid_mesh.append(ellipsoid)
+
+    # Determine global min and max across all signed eigenvalues
+    if all_eigenvalues:
+        v_min = float(np.min(all_eigenvalues))
+        v_max = float(np.max(all_eigenvalues))
+    else:
+        v_min, v_max = -15.0, 15.0
+
+    return ellipsoid_mesh, v_min, v_max

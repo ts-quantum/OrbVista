@@ -82,7 +82,8 @@ from modules.mopac import xyz_to_mopac_zmat
 from modules.output_parser import (generate_vibration_trajectory)
 from modules.neb_tool import NEB_Tool
 from modules.nics import (cuboid, draw_nics_shell_geometry, NICS_Dialog, generate_radial_nics_points,
-                  gen_bounding_plane, plot_nics_data, generate_iso_surface_nics_points)
+                  gen_bounding_plane, plot_nics_data, generate_iso_surface_nics_points,
+                  plot_tensor)
 
 from modules.gen_input import (gen_mopac, gen_orca, gen_nwchem, gen_psi4_api, gen_psi4_file, 
                                gen_pyscf_nics)
@@ -292,6 +293,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.action_draw_spin_dens.setText("🌀 Spin Density (Wavefunction)")
         self.action_draw_spin_mapped.setText("🎨 Mapped Spin Density (Wavefunction)")
         self.actionNICS.setText("🧲 Nucleus Independent Chemical Shift")
+        self.actionTensor_Plot.setText("🛡 NICS Tensor Representation")
         
         # Export & Production Pipelines
         self.actionSave_Image.setText("📸 Save Image")
@@ -339,6 +341,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.action_draw_spin_dens.triggered.connect(self.draw_spin_dens)
         self.action_draw_spin_mapped.triggered.connect(self.draw_spin_mapped)
         self.actionNICS.triggered.connect(self.plot_nics_clicked)
+        self.actionTensor_Plot.triggered.connect(self.plot_tensor_clicked)
         
         self.actionSave_Image.triggered.connect(self.save_image)
         self.action_export_povray.triggered.connect(self.export_povray)
@@ -3261,7 +3264,30 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 'smooth_shading': True
             }
             self.plotter.add_mesh(self.combined_arrows, **self.arrow_mesh_config)
+
+    def plot_tensor_clicked(self):
+        self.plotter.clear_actors()
+        # draw molecule structure
+        visual_objects = draw_mol(self.data_.atom_points[self.id], self.data_.atom_types[self.id], show_bq=self.show_bq)
+        for mesh, args in visual_objects:
+                self.plotter.add_mesh(mesh, smooth_shading=True, **args)
+
+        visual_obj, self.min, self.max = plot_tensor(self.data_.atom_types[self.id], self.data_.atom_points[self.id], 
+                                    self.data_.tensor_list, 0.8)
+        meshes_to_combine = [mesh for mesh in visual_obj]
         
+        title = f"NICS Tensor [ppm]"
+        self.current_mode = 'nics'
+        self.nics_mode = 'ellipsoid'
+
+        tensor_surf = meshes_to_combine[0].merge(meshes_to_combine[1:])
+        self.nics_plane = tensor_surf
+        self.nics_scalar = "NICS_Tensor"
+
+        self.mesh_args = self.prep_esp(self.min, self.max, self.nics_plane, self.nics_scalar, title)
+        mesh_args = self.mesh_args
+        self.ESP_mesh = self.plotter.add_mesh(**mesh_args)
+
 ##### Input Editor 
     def _update_multiplicity_on_charge_change(self, new_charge_val):
         """
@@ -6975,7 +7001,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 # 4. CRITICAL GRAPHICS TRICK: Invert the surface normal vectors by 180 degrees!
                 # This forces the mathematical front faces to point OUTWARDS into space, ensuring that 
                 # Blender correctly intercepts lighting rays on the outer shell rather than rendering it inside-out.
-                export_surface.flip_normals()
+                export_surface.flip_faces()
 
             self.mesh_args = self.prep_esp(self.min, self.max, export_surface, self.nics_scalar, "NICS", remove=False)
             mesh_args = self.mesh_args
@@ -7566,7 +7592,8 @@ ORBVISTA GRAPHICAL USER INTERFACE (GUI) - MAIN MENU BAR STRUCTURE
    - Mapped Spin Density (Wavefunction) : Projects spin densities as color-mapped fields onto other isosurfaces.
    - Nucleus Independent Chemical Shift   : Features specialized 3D layouts, supporting both dynamic 
                          Isosurfaces (ISO) and independent tensor maps (NICS_zz normal arrows).
-
+   - NICS Tensor Representations
+                
 4. EXPORT MENU (File Conversion & Production-Ready Output)
    Handles downstream exporting for chemical data sharing or external high-fidelity rendering.
    - Export XYZ File    : Exports the current modified active coordinates as a standard XYZ file
