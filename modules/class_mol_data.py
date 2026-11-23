@@ -62,7 +62,7 @@ class MoleculeData:
                  orb_labels=None, spin=None, grid_values=None, surf_mesh=None,
                  grid_indices=None, frequencies=None, modes=None, types=None, 
                  points=None, en=None, intensities=None, tensor_list= None, nics_iso=None,
-                 esp_link=None, is_gpaw=False
+                 esp_link=None, is_gpaw=False, nics_stack=None
                  ):
         self.name = name
         self.atom_points = atom_points # set of coordinates per frame
@@ -90,6 +90,7 @@ class MoleculeData:
         self.nics_iso = nics_iso
         self.esp_link = esp_link
         self.is_gpaw = is_gpaw
+        self.nics_stack = nics_stack
 
     @classmethod
     def from_xyz(cls, filepath):

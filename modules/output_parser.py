@@ -676,10 +676,10 @@ def parse_mopac_out(file_path):
 
     return atom_types, trajectory_points, energies
 
-def zmatrix_to_cartesian(zmat_data, atom_0=None, atom_1=None):
+def zmatrix_to_cartesian(zmat_data, atom_0=None, atom_1=None, atom_2=None):
     """
     Converts a MOPAC Z-matrix to Cartesian coordinates in angstroms.
-    Uses the standard mathematical triad method described by Bakken and Helgaker.
+    Preserves the exact 3D spatial orientation using up to three anchor atoms.
     """
     n_atoms = len(zmat_data)
     cart_coords = np.zeros((n_atoms, 3))
@@ -689,30 +689,27 @@ def zmatrix_to_cartesian(zmat_data, atom_0=None, atom_1=None):
 
     # === ATOM 1: ORIGIN ===
     if atom_0 is not None:
-        cart_coords[0] = np.array(atom_0)  # Uses the exact 3D position from the GUI
+        cart_coords[0] = np.array(atom_0, dtype=float)
     else:
-        cart_coords[0] = np.array([0.0, 0.0, 0.0])  # Standard-Fallback
+        cart_coords[0] = np.array([0.0, 0.0, 0.0])
         
     if n_atoms == 1:
         return cart_coords
 
-    # === ATOM 2: Lies exactly at distance r on the X-axis ===
+    # === ATOM 2: Distance r2 along original atom_0 -> atom_1 vector ===
     r2 = zmat_data[1]["r"]
     if atom_1 is not None and atom_0 is not None:
-        # Orientation preservation: we compute the previous direction vector between atoms 0 and 1
-        v_dir = np.array(atom_1) - np.array(atom_0)
-        v_dir_norm = v_dir / np.linalg.norm(v_dir)
-        
-        # Place atom 1 exactly at the new Z-matrix distance 'r2' along the OLD vector!
+        v_dir = np.array(atom_1, dtype=float) - np.array(atom_0, dtype=float)
+        norm_v = np.linalg.norm(v_dir)
+        v_dir_norm = v_dir / norm_v if norm_v > 1e-8 else np.array([1.0, 0.0, 0.0])
         cart_coords[1] = cart_coords[0] + r2 * v_dir_norm
     else:
-        # Standard fallback: fix on the X-axis
         cart_coords[1] = cart_coords[0] + np.array([r2, 0.0, 0.0])
         
     if n_atoms == 2:
         return cart_coords
 
-    # === ATOM 3: Spanned in the XY plane ===
+    # === ATOM 3: Spanned in the true 3D plane defined by atom_0, atom_1, and atom_2 ===
     r3 = zmat_data[2]["r"]
     theta3 = np.radians(zmat_data[2]["theta"])
     i_r3 = zmat_data[2]["ref_r"] - 1
@@ -723,11 +720,22 @@ def zmatrix_to_cartesian(zmat_data, atom_0=None, atom_1=None):
     
     v_ref = cart_coords[i_r3] - cart_coords[i_t3]
     u_ref = v_ref / np.linalg.norm(v_ref)
-    u_perpend = np.array([0.0, 1.0, 0.0])  # Atom 2 is fixed on the X axis
+
+    if atom_2 is not None and atom_0 is not None:
+        # Use fixed initial vector (atom_2 - atom_0) so changing r2 never tilts the plane
+        v_orig3 = np.array(atom_2, dtype=float) - np.array(atom_0, dtype=float)
+        v_perp = v_orig3 - np.dot(v_orig3, u_ref) * u_ref
+        norm_perp = np.linalg.norm(v_perp)
+        u_perpend = v_perp / norm_perp if norm_perp > 1e-8 else np.array([0.0, 1.0, 0.0])
+    else:
+        # Orthogonal unit vector to u_ref when no 3rd anchor is given
+        helper = np.array([0.0, 1.0, 0.0]) if abs(u_ref[0]) < 0.9 else np.array([0.0, 0.0, 1.0])
+        v_perp = helper - np.dot(helper, u_ref) * u_ref
+        u_perpend = v_perp / np.linalg.norm(v_perp)
     
     cart_coords[2] = cart_coords[i_r3] - r3 * cos_t3 * u_ref + r3 * sin_t3 * u_perpend
 
-    # === ATOM 4 BIS N: Mathematisch unfehlbares Dreibein ===
+    # === ATOM 4 to N: exact IUPAC/MOPAC handedness ===
     for i in range(3, n_atoms):
         atom = zmat_data[i]
         r = atom["r"]
@@ -742,17 +750,12 @@ def zmatrix_to_cartesian(zmat_data, atom_0=None, atom_1=None):
         p_t = cart_coords[i_t]
         p_p = cart_coords[i_p]
         
-        # 1. Stamm-Achse (u_x): Richtungsvektor vom Bindungspartner T zum Zentralatom R
         v_tr = p_r - p_t
         u_x = v_tr / np.linalg.norm(v_tr)
         
-        # 2. Hilfsachse (u_y): Richtungsvektor von P zu T (entlang der Kette nach hinten)
         v_pt = p_t - p_p
         u_pt = v_pt / np.linalg.norm(v_pt)
         
-        # === CORRECTION: CANONICAL CROSS PRODUCT FOR RIGHT-HANDED SYSTEMS ===
-        # We invert the order! u_pt x u_x ensures that the sign 
-        # of the dihedral angle matches MOPAC's mathematical orientation exactly.
         cross_p = np.cross(u_pt, u_x)
         norm_cross = np.linalg.norm(cross_p)
         if norm_cross < 1e-7:
@@ -760,16 +763,13 @@ def zmatrix_to_cartesian(zmat_data, atom_0=None, atom_1=None):
         else:
             u_z = cross_p / norm_cross
             
-        # u_y completes the orthogonal triad
         u_y = np.cross(u_z, u_x)
         
-        # Compute local coordinates relative to p_r
-        # The bond angle is rotated through the supplementary angle (pi - theta)
+        # lokal coordinates with adapted sign for z_loc (no mirroring)
         x_loc = r * np.cos(np.pi - theta)
         y_loc = r * np.sin(np.pi - theta) * np.cos(phi)
-        z_loc = r * np.sin(np.pi - theta) * np.sin(phi)
+        z_loc = -r * np.sin(np.pi - theta) * np.sin(phi)
         
-        # Assemble the global coordinate
         cart_coords[i] = p_r + x_loc * u_x + y_loc * u_y + z_loc * u_z
 
     return cart_coords

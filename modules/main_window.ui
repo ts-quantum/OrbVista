@@ -66,7 +66,7 @@
      <enum>QTabWidget::Rounded</enum>
     </property>
     <property name="currentIndex">
-     <number>3</number>
+     <number>0</number>
     </property>
     <widget class="QWidget" name="mol_editor">
      <attribute name="title">
@@ -591,6 +591,35 @@ Opacity %</string>
         </item>
        </layout>
       </widget>
+     </widget>
+     <widget class="QLabel" name="label_tensor_scale">
+      <property name="geometry">
+       <rect>
+        <x>280</x>
+        <y>100</y>
+        <width>91</width>
+        <height>16</height>
+       </rect>
+      </property>
+      <property name="text">
+       <string>Tensor Scaling</string>
+      </property>
+     </widget>
+     <widget class="QDoubleSpinBox" name="tensor_scaling">
+      <property name="geometry">
+       <rect>
+        <x>280</x>
+        <y>120</y>
+        <width>68</width>
+        <height>24</height>
+       </rect>
+      </property>
+      <property name="singleStep">
+       <double>0.100000000000000</double>
+      </property>
+      <property name="value">
+       <double>1.000000000000000</double>
+      </property>
      </widget>
     </widget>
     <widget class="QWidget" name="nics_input">
@@ -1768,7 +1797,7 @@ Opacity %</string>
   <widget class="QStatusBar" name="statusbar"/>
   <action name="actionread_xyz">
    <property name="text">
-    <string>Import XYZ</string>
+    <string>Load XYZ</string>
    </property>
   </action>
   <action name="actionQuit">
@@ -1788,7 +1817,7 @@ Opacity %</string>
   </action>
   <action name="actionread_log">
    <property name="text">
-    <string>Import LOG</string>
+    <string>Load LOG File</string>
    </property>
   </action>
   <action name="actionlargeprint">
@@ -1798,7 +1827,7 @@ Opacity %</string>
   </action>
   <action name="actionread_z_ma">
    <property name="text">
-    <string>Import Z-Matrix</string>
+    <string>Load Z-Matrix</string>
    </property>
   </action>
   <action name="actionSave_input">
@@ -1991,7 +2020,7 @@ Opacity %</string>
   </action>
   <action name="actionLoad_BDF">
    <property name="text">
-    <string>Load BDF</string>
+    <string>Load BDF File</string>
    </property>
   </action>
  </widget>

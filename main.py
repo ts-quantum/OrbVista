@@ -61,7 +61,7 @@ from matplotlib.ticker import ScalarFormatter
 from pyscf import lib
 import time, subprocess
 
-import math
+import math, pickle
 import copy
 import pyperclip
 from collections import deque
@@ -109,7 +109,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         super().__init__()
         #Load the UI Page
         self.setupUi(self)
-        self.setWindowTitle("OrbVista 2")
+        self.setWindowTitle("OrbVista 2 - 'Unsaved Session'")
         self.menuBar().setNativeMenuBar(False)
 
         # 2. Create PyVista Plotter 
@@ -271,11 +271,12 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.actionQuit.setText("❌ Quit Application")
         
         # Structure & Log Ingestion
-        self.actionread_xyz.setText("📥 Import XYZ File")
-        self.actionread_z_ma.setText("📥 Import MOPAC Z-Matrix")
-        self.actionread_log.setText("📥 Import Log File")
+        self.actionread_xyz.setText("📥 Load XYZ File")
+        self.actionread_z_ma.setText("📥 Load MOPAC Z-Matrix")
+        self.actionread_log.setText("📥 Load Log File")
         self.actionLoad_molden_file.setText("📥 Load MOLDEN File")
         self.actionLoad_fchk_file.setText("📥 Load FCHK File")
+        # BDF
         
         # Volumetric Cube Ingestion (Gaussian/ORCA & GPAW)
         self.actionLoad_MO_cube.setText("📦 Load MO Cube")
@@ -308,6 +309,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         # Auxiliary Analytical Modules & Documentation
         self.action2d_slicing.setText("📊 2D Plane Slicing")
         self.actionNEB_Tool.setText("🛣️ NEB (Nudged Elastic Band) Tool")
+        # BDF
         self.actionHelp.setText("❓ Manual")
         self.actionCredits.setText("ℹ️ Credits & About")
 
@@ -395,6 +397,11 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.hide_atoms.toggled.connect(self.hide_atoms_changed)
         self.reset_nics_arrows()
         self.hide_nics_arrows.toggled.connect(self.hide_nics_arrows_changed)
+
+        self.label_tensor_scale.setVisible(False)
+        self.tensor_scaling.setVisible(False)
+        self.tensor_scaling.setValue(1.0)
+        self.tensor_scaling.valueChanged.connect(self.tensor_scaling_changed)
 
         ## Input Editor
         # Centralized lists to prevent redundant array allocations and ease maintenance
@@ -517,6 +524,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.rosa_highlight_ids=[]
         self.green_highlight_ids=[]
         self.cyan_highlight_ids=[]
+
+        self.nics_stack = {} # Bq Point Input for BatchMol
         
         self.reordering_active = False
         
@@ -527,6 +536,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         # Storage for the initial coordinates when the key is pressed
         self.initial_points = None
         self.mouse_start_pos = None
+
+        self.session_name = None
          
         #
         self.autoscale.toggled.connect(self.autoscale_toggled)
@@ -736,8 +747,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 picked_atom_idx = min_idx
                 world_pos = all_coords[picked_atom_idx]
 
-        yellow = self.highlight_ids
-        rosa = self.rosa_highlight_ids
+        yellow = self.highlight_ids or []
+        rosa = self.rosa_highlight_ids or []
 
         is_copy = False
         if len(yellow) > 0 and len(rosa) == 2:
@@ -827,8 +838,21 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         if is_copy:
             add_custom_section("📋 Clipboard Option:")
             action_map[menu.addAction("📑 Copy Group")] = lambda: self._copy_group(yellow, rosa)
+        
+        #### SECTION 5
+        selection = [int(self.data_.atom_types[self.id][i]) for i in yellow]
+        bq_count = selection.count(0)
+        keys = len(list(self.nics_stack.keys()))
+        if (len(yellow) == 4 and bq_count == 1) or keys > 0:
+            add_custom_section("🧲 Bq Position Helper")
+        if len(yellow) == 4 and bq_count == 1:
+            action_map[menu.addAction("✏️ Add Local Z-Matrix to NICS-Stack")] = lambda: self._local_z_matrix(yellow)
+        if keys > 0 :
+            action_map[menu.addAction("📋 Copy NICS-Stack to Clipboard")] = lambda: self.copy_local_zmat()
+            action_map[menu.addAction("💾 Write NICS-Stack as BatchMol Input")] = lambda: self.write_local_zmat()
+            action_map[menu.addAction("🗑️ Clear NICS-Stack")] = lambda: self.reset_local_zmat()
 
-                # Execute menu modally at current screen cursor positions
+        # Execute menu modally at current screen cursor positions
         selected_action = menu.exec(QCursor.pos())      
         
         # Map out and fire corresponding dynamic callback from the dictionary
@@ -1092,6 +1116,185 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.remove_highlighted_atoms()  # Refresh the UI to clear highlights
         else:
             self.lineEdit.setText("ℹ️ No Fragment to remove.")
+
+    def _local_z_matrix(self, yellow):
+        if hasattr(self, 'active_zma_dialog') and self.active_zma_dialog is not None:
+            try:
+                self.active_zma_dialog.close()
+            except RuntimeError:
+                pass
+
+        clean_yellow = [int(idx) for idx in yellow]
+        
+        j = self.id  # Only current step
+        active_points = self.data_.atom_points[j]
+        active_types = self.data_.atom_types[j]
+
+        is_applied = False
+        initial_points = np.copy(self.data_.atom_points[j])
+
+        # 1. Sort the global index list so the 3 real atoms come first and Bq is always last (index 3)
+        real_indices = [idx for idx in clean_yellow if active_types[idx] > 0]
+        bq_indices = [idx for idx in clean_yellow if active_types[idx] <= 0]
+        ordered_yellow = real_indices + bq_indices
+
+        # 2. Extract points and types using the sorted index list
+        local_atoms = [active_points[i] for i in ordered_yellow]
+        local_types = [active_types[i] for i in ordered_yellow]
+        num_atoms = 4
+
+        # 3. Build the mapping based on the sorted index list
+        old_to_local = {}
+        for local_idx, old_idx in enumerate(ordered_yellow):
+            old_to_local[old_idx] = local_idx
+
+        xyz = [
+            f"{num_atoms}\n",
+            "Converted from xyz\n"
+        ]
+        for i in range(num_atoms):
+            atom_coord = local_atoms[i]
+            at_num = local_types[i]
+            symbol = Z_TO_SYMBOL.get(at_num, "Bq" if at_num <= 0 else "X")
+            xyz.append(f"{symbol:2} {atom_coord[0]:12.8f} {atom_coord[1]:12.8f} {atom_coord[2]:12.8f}\n")
+        xyz_string = "".join(xyz)
+
+        atom_0 = local_atoms[0]
+        atom_1 = local_atoms[1]
+        atom_2 = local_atoms[2]
+
+        z_matrix = xyz_to_mopac_zmat(xyz_string)
+        z_matrix = "\n".join(z_matrix.splitlines()[3:])
+
+        old_name = self.data_.name
+        old_id = self.id
+
+        dialog = z_ma_editor(self, z_matrix, atom_0, atom_1, atom_2, local_indices=ordered_yellow)
+        dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        
+        # non modal mode!!
+        dialog.setWindowModality(QtCore.Qt.WindowModality.NonModal)
+        
+        # safe reference in main window
+        self.active_zma_dialog = dialog
+        dialog.destroyed.connect(lambda: setattr(self, 'active_zma_dialog', None))
+        
+        # 2. Callback for "Apply"
+        def on_zma_accepted():
+            nonlocal is_applied
+            is_applied = True
+            #updated_points = dialog.new_points
+            #if not self.compare_coord(initial_points, updated_points):
+                #self.check_temp_key()
+                #self.data_.atom_points[j] = updated_points
+                #self.dataset_dict[self.data_.name] = self.data_
+
+            self.nics_stack[bq_indices[0]] = dialog.local_zmat_line[0]
+            self.data_.nics_stack = self.nics_stack
+            self.lineEdit.setText(f"✅ New local Z-Matrix added to NICS-Stack (Bq {bq_indices[0]})")
+
+            # clean highlights and render
+            self.highlight_ids = []
+            self.rosa_highlight_ids = []
+            self.green_highlight_ids = []
+            self.cyan_highlight_ids = []
+            self._redraw_and_render(self.data_)
+        
+        # 3. Callback for Cancel (X) or Escape
+        def on_zma_closed():
+            if not is_applied:
+                # delete 'base_name mod X' if it was created
+                if self.data_.name != old_name:
+                    model = self.file_view.model()
+                    # search for new filename (now in self.data_.name)
+                    matches = model.match(
+                        model.index(0, 0),
+                        QtCore.Qt.ItemDataRole.DisplayRole,
+                        self.data_.name,
+                        1,  # stop after first match
+                        QtCore.Qt.MatchFlag.MatchExactly
+                    )
+            
+                    if matches:
+                        self.remove_item(matches[0], msg=False)
+            
+                    self.set_file_focus(old_name)
+                    #self.id = old_id
+                    self.plot_picked(self.data_, old_id)
+                # alternative case (user created molecule)
+                else: 
+                    # restore initial coordinates
+                    self.data_.atom_points[j] = initial_points
+                    self.dataset_dict[self.data_.name] = self.data_
+            
+            # clean highlights and render
+            self.highlight_ids = []
+            self.rosa_highlight_ids = []
+            self.green_highlight_ids = []
+            self.cyan_highlight_ids = []
+            self._redraw_and_render(self.data_, reset=False)
+            self.active_zma_dialog = None
+        
+        dialog.accepted.connect(on_zma_accepted)
+        dialog.editor_closed.connect(on_zma_closed)
+        dialog.show()
+
+    def create_input(self):
+        if not getattr(self, 'nics_stack', None):
+            return "[]"
+        
+        rows = []
+        for bq_id, entry in self.nics_stack.items():
+            r_ref = int(entry['ref_r'])
+            t_ref = int(entry['ref_theta'])
+            p_ref = int(entry['ref_phi'])
+            r_val = float(entry['r'])
+            t_val = float(entry['theta'])
+            p_val = float(entry['phi'])
+            rows.append(f"[{r_ref}, {t_ref}, {p_ref}, {r_val:.5f}, {t_val:.5f}, {p_val:.5f}]")
+
+        # returns clean string:
+        # "[[2, 1, 6, 2.54010, 57.12518, -5.09014], [3, 0, 10, 3.15532, 73.44755, -7.99590]]"
+        return '"[' + ", ".join(rows) + ']"'
+    
+    def copy_local_zmat(self):
+        export_text = self.create_input()
+        QtWidgets.QApplication.clipboard().setText(f"--zmat_pts={export_text}")
+        if hasattr(self, 'lineEdit'):
+            self.lineEdit.setText(f"📋 Copied {len(self.nics_stack)} NICS Z-Matrix point(s) to clipboard.")
+
+    def write_local_zmat(self):
+        path, _ = QFileDialog.getSaveFileName(
+            None, 
+            "Create BatchMol NICS Input", 
+            f'params.txt', 
+            "TXT (*.txt)"
+            )
+        if not path: # no file selected ("exit")
+            return
+
+        zmat_text = self.create_input()
+        text = f"""# --- ORBVISTA HIGH-THROUGHPUT CONFIGURATION ---
+--type nics-inp       # Generate the input grids
+--nics_grid bq_zmat   # nics grid mode single bq points
+--qc_target nwchem    # Target computational backend
+-o bq_zmat_output     # Base name for outputs
+## Bq Reference Pts and Parameters
+--zmat_pts={zmat_text}
+"""
+        try:
+            with open(path, 'w') as f:
+                f.write(text)
+            self.lineEdit.setText(f"✅ NICS Stack saved as BatchMol Input: {os.path.basename(path)}")
+        except Exception as e:
+            self.lineEdit.setText(f"❌ Error writing BatchMol Input: {e}")
+    
+    def reset_local_zmat(self):
+        self.nics_stack = {}
+        self.data_.nics_stack = None
+        self.dataset_dict[self.data_.name].nics_stack = None
+        self.lineEdit.setText(f"🗑️ NICS Stack cleared")
+
 # end color change by right click
 
 ##### Mpl 2D Rightclick Menu ####
@@ -2050,7 +2253,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             elif current:
                 self.set_file_focus(current[-1])
 
-    def remove_item(self, index):
+    def remove_item(self, index, msg=True):
         """
         Removes a specific dataset from the workspace via double-click on the file view list,
         safely cleaning up dependencies and triggering a reset if the active file is deleted.
@@ -2082,7 +2285,10 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         # Mutate the Qt list model to remove the graphical row dynamically
         self.file_view.model().removeRow(index.row())
 
-        self.lineEdit.setText(f"⚠️ Dataset '{item_name}' deleted, select item to continue")
+        if msg:
+            self.lineEdit.setText(f"⚠️ Dataset '{item_name}' deleted, select item to continue")
+        else:
+            self.lineEdit.setText(f"⚠️ Z-Matrix editing canceled")
 
     def is_color_light(self, qcolor):
         # Retrieve RGB values (0-255)
@@ -2100,6 +2306,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
     def rest_file_select(self):
         self.highlight_ids = []
         self.rosa_highlight_ids = []
+        self.green_highlight_ids = []
+        self.cyan_highlight_ids = []
         self.freq_model.setStringList([]) # reset frequency list
         self.reset_bounding_plane_preview()
 
@@ -2117,6 +2325,10 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.hide_bq.blockSignals(False)
         self.show_bq = True
         self.reset_nics_arrows()
+
+        self.label_tensor_scale.setVisible(False)
+        self.tensor_scaling.setVisible(False)
+        self.tensor_scaling.setValue(1.0)
 
         self.input_v_min.setText("")
         self.input_v_max.setText("")
@@ -2137,6 +2349,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         # rest undo/redo
         self.undo_stack = []
         self.redo_stack = []
+
+        # reset NICS Stack for Bq Point Input (BatchMol)
+        self.nics_stack = {}
 
         self.data_ = None
         self.id = None
@@ -2214,6 +2429,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.plot_picked(self.data_, 0)
             self.lineEdit.setText(f"✅ Molecular geometry '{self.data_.name}' successfully loaded from XYZ file.")
             self.stackedWidget.setCurrentIndex(0)
+
+        if self.data_.nics_stack is not None:
+            self.nics_stack = self.data_.nics_stack
 
         # Case 2: Frequency File
         elif self.data_.type == 'freq':
@@ -2678,12 +2896,19 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
 
 #### Save and Load Session
     def save_session(self):
-        import pickle
+        current = "my_session.obv"
+        if self.session_name != None:
+            current = self.session_name
         path, _ = QFileDialog.getSaveFileName(
-            self, "Save OrbVista Session", "my_session.obv", "OrbVista Session (*.obv)"
+            self, "Save OrbVista Session", 
+            current, 
+            "OrbVista Session (*.obv)"
         )
         if not path:
             return
+
+        self.session_name = path
+        self.setWindowTitle(f"OrbVista 2 - {os.path.basename(path)}")
        
         # 1. safely retrieve the active dataset name, handling cases where self.data_ may not exist
         dataset = getattr(self, "data_", None)
@@ -2720,18 +2945,24 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.lineEdit.setText(f"❌ Error saving session: {e}")
 
     def load_session(self):
-        import pickle
         path, _ = QFileDialog.getOpenFileName(
-            self, "Open OrbVista Session", "", "OrbVista Session (*.obv);;All Files (*.*)"
+            self, "Open OrbVista Session", 
+            "", 
+            "OrbVista Session (*.obv);;All Files (*.*)"
         )
         if not path:
             return
-            
+
         try:
+
+            self.session_name = path
+            self.setWindowTitle(f"OrbVista 2 - {os.path.basename(path)}")
+
             with open(path, 'rb') as f:
                 session_data = pickle.load(f)
                 
             # 1. retrieve the datasets dictionary from the session data (pickle dump)
+            # Clears Session!!!
             self.dataset_dict = session_data.get("datasets", {})
             
             # 2. Extract the file list for the Qt list model
@@ -2835,6 +3066,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         # 4. Trigger the comprehensive master reset routine to clean up ALL models,
         # labels, undo stacks, spectral dialogs, and tracking variables (self.data_ / self.id)
         self.rest_file_select()
+        self.session_name = None
+        self.setWindowTitle(f"OrbVista 2 - 'Unsaved Session'")
         
         # 5. Flash a descriptive success confirmation to the user
         if hasattr(self, 'lineEdit'):
@@ -3265,15 +3498,22 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             }
             self.plotter.add_mesh(self.combined_arrows, **self.arrow_mesh_config)
 
+    def tensor_scaling_changed(self):
+        self.plot_tensor_clicked()
+
     def plot_tensor_clicked(self):
         self.plotter.clear_actors()
+        #
+        self.label_tensor_scale.setVisible(True)
+        self.tensor_scaling.setVisible(True)
         # draw molecule structure
         visual_objects = draw_mol(self.data_.atom_points[self.id], self.data_.atom_types[self.id], show_bq=self.show_bq)
         for mesh, args in visual_objects:
                 self.plotter.add_mesh(mesh, smooth_shading=True, **args)
 
+        scale = self.tensor_scaling.value()
         visual_obj, self.min, self.max = plot_tensor(self.data_.atom_types[self.id], self.data_.atom_points[self.id], 
-                                    self.data_.tensor_list, 0.8)
+                                    self.data_.tensor_list, scale)
         meshes_to_combine = [mesh for mesh in visual_obj]
         
         title = f"NICS Tensor [ppm]"
@@ -3893,7 +4133,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         return temp_key
 
     def check_temp_key(self, inertia_align=False):
-        if self.data_.type in {'xyz', 'opt', 'freq', 'mo_cube', 'dens_cube', 'esp_cube', 'gpaw_dens_cube', 'gpaw_esp_cube', 'molden', 'combined_esp' }:  # imported structures cannot be changed
+        if self.data_.type in {'xyz', 'opt', 'freq', 'mo_cube', 'dens_cube', 'esp_cube', 'gpaw_dens_cube', 
+            'gpaw_esp_cube', 'molden', 'combined_esp', 'nics' }:  # imported structures cannot be changed
             #create new molecule
             new_base_name = f'{self.data_.name} mod'
             new_name = self.create_new_name(new_base_name)
@@ -3914,7 +4155,6 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.create_new_molecule(new_name, temp_data) #updata dataset Dict and GUI File List
         else:
             self.push_to_history()
-
 
         if self.data_.type in {'new', 'new_unsaved'}:
             self.id = 0
@@ -3946,11 +4186,16 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
     def edit_z_ma_clicked(self):
         if not hasattr(self, 'data_') or self.data_ is None or self.data_ == [] or len(self.data_.atom_types[self.id])<2:
             return  # Absolute failsafe: there is no molecule loaded!
-
+        if hasattr(self, 'active_zma_dialog') and self.active_zma_dialog is not None:
+            try:
+                self.active_zma_dialog.close()
+            except RuntimeError:
+                pass
         j = self.id  # only current step
         num_atoms = len(self.data_.atom_types[j])
 
-        initial_points = self.data_.atom_points[j]
+        initial_points = np.copy(self.data_.atom_points[j])
+        is_applied = False
 
         xyz = [
                     f"{num_atoms}\n",
@@ -3966,33 +4211,82 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
 
         atom_0 = self.data_.atom_points[j][0]
         atom_1 = self.data_.atom_points[j][1]
+        if len(self.data_.atom_points[j]) > 2:
+            atom_2 = self.data_.atom_points[j][2]
+        else:
+            atom_2 = None
 
         z_matrix = xyz_to_mopac_zmat(xyz_string)
         z_matrix = "\n".join(z_matrix.splitlines()[3:])
 
-        dialog = z_ma_editor(self, z_matrix, atom_0, atom_1)
+        old_name = self.data_.name
+        old_id = self.id
 
-        result = dialog.exec()
+        dialog = z_ma_editor(self, z_matrix, atom_0, atom_1, atom_2)
+        dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         
-        # CASE A: The user edited the data and pressed APPLY
-        if result == QtWidgets.QDialog.DialogCode.Accepted:
-            updated_points = dialog.new_points
-            if not self.compare_coord(initial_points, updated_points):
-                self.check_temp_key()
-                self.data_.atom_points[self.id] = updated_points
-                self.dataset_dict[self.data_.name] = self.data_
+        # non modal mode!!
+        dialog.setWindowModality(QtCore.Qt.WindowModality.NonModal)
+        
+        # safe reference in main window
+        self.active_zma_dialog = dialog
+        dialog.destroyed.connect(lambda: setattr(self, 'active_zma_dialog', None))
 
-        # =====================================================================
-        # CRITICAL FIX FOR THE "X" AND CANCEL:
-        # =====================================================================
-        # Egal ob Accepted (Apply) oder Rejected (X / Cancel): 
-        # delete all old highlight IDs to prevent ghost selections in the 3D viewer!
-        self.highlight_ids = []       
-        self.rosa_highlight_ids = []  
-        self.green_highlight_ids = [] 
-        self.cyan_highlight_ids = []
+        # 2. Callback for "Apply"
+        def on_zma_accepted():
+            nonlocal is_applied
+            is_applied = True
+            #updated_points = dialog.new_points
+            #if not self.compare_coord(initial_points, updated_points):
+                #self.check_temp_key()
+                #self.data_.atom_points[j] = updated_points
+                #self.dataset_dict[self.data_.name] = self.data_
             
-        self._redraw_and_render(self.data_, reset=True)
+            # clean highlights and render
+            self.highlight_ids = []
+            self.rosa_highlight_ids = []
+            self.green_highlight_ids = []
+            self.cyan_highlight_ids = []
+            self._redraw_and_render(self.data_)
+
+        # 3. Callback for Cancel (X) or Escape
+        def on_zma_closed():
+            if not is_applied:
+                # delete 'base_name mod X' if it was created
+                if self.data_.name != old_name:
+                    model = self.file_view.model()
+                    # search for new filename (now in self.data_.name)
+                    matches = model.match(
+                        model.index(0, 0),
+                        QtCore.Qt.ItemDataRole.DisplayRole,
+                        self.data_.name,
+                        1,  # stop after first match
+                        QtCore.Qt.MatchFlag.MatchExactly
+                    )
+
+                    if matches:
+                        self.remove_item(matches[0], msg=False)
+
+                    self.set_file_focus(old_name)
+                    #self.id = old_id
+                    self.plot_picked(self.data_, old_id)
+                # alternative case (user created molecule)
+                else: 
+                    # restore initial coordinates
+                    self.data_.atom_points[j] = initial_points
+                    self.dataset_dict[self.data_.name] = self.data_
+            
+            # clean highlights and render
+            self.highlight_ids = []
+            self.rosa_highlight_ids = []
+            self.green_highlight_ids = []
+            self.cyan_highlight_ids = []
+            self._redraw_and_render(self.data_, reset=False)
+            self.active_zma_dialog = None
+
+        dialog.accepted.connect(on_zma_accepted)
+        dialog.editor_closed.connect(on_zma_closed)
+        dialog.show()
 
     def re_order_z_ma_clicked(self):
         if not self.reordering_active:
@@ -4033,6 +4327,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
     def remove_highlighted_atoms(self):
         self.highlight_ids = []
         self.rosa_highlight_ids = []
+        self.green_highlight_ids = []
+        self.cyan_highlight_ids = []
         if hasattr(self, 'data_') and self.data_ is not None:
             self._redraw_and_render(self.data_, reset=False)
 
@@ -4062,7 +4358,6 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         picker = self.plotter.interactor.GetRenderWindow().GetInteractor().GetPicker()
         click_pos = np.array(picker.GetPickPosition())[:3]
 
-        
         # =====================================================================
         # control point selection logic: if the user clicks on one of the 3 global control points, we handle it separately
         # =====================================================================
@@ -4118,6 +4413,17 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 self.highlight_ids.remove(picked_atom_idx)
             else:
                 self.highlight_ids.append(picked_atom_idx)
+
+        if self.nics_stack is not None and len(list(self.nics_stack.keys())) > 0:
+            if len(self.highlight_ids) == 1 and self.data_.atom_types[self.id][self.highlight_ids] == 0:
+                self.green_highlight_ids = []
+                self.cyan_highlight_ids = []
+                self.rosa_highlight_ids = []
+                entry = self.nics_stack[self.highlight_ids[0]]
+                ref_indices = [int(entry['ref_phi']), int(entry['ref_theta']), int(entry['ref_r'])]
+                self.green_highlight_ids = [ref_indices[0]]
+                self.cyan_highlight_ids = [ref_indices[1]]
+                self.rosa_highlight_ids = [ref_indices[2]]
         
         self._redraw_and_render(self.data_)
 
@@ -5742,13 +6048,13 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             symbol = Z_TO_SYMBOL.get(a_n, f"Unknown({a_n})")
             chem_comp[symbol] = q
         # 5. Sort according to the Hill system (C first, then H, then the rest alphabetically)
-        sortierte_symbole = sorted(
+        sorted_symbole = sorted(
             chem_comp.keys(),
             key=lambda x: (0 if x == "C" else 1 if x == "H" else 2, x)
         )
         # 6. Build the molecular formula as text
         formula = ""
-        for sym in sortierte_symbole:
+        for sym in sorted_symbole:
             numbers = chem_comp[sym]
             # In chemistry, the "1" is not written for single atoms (e.g. H2O, not H2O1)
             if numbers > 1:
@@ -7426,17 +7732,18 @@ if __name__ == '__main__':
 #- clean-up input generator, set job, basis, etc. based on 'software_select' --> solved
 #- re-implement radial pattern! (NICS) --> solved
 #- hide progress bar; clean-up system messages.... --> solved
-- insert magnetic shield tensor ellipsoid (small number of NICS points)
-- implement local Z-Matrix for positioning of Bq Points
-- create html multi-page manual --> started
-
-
-Roadmap for next Version:
+#- insert magnetic shield tensor ellipsoid (small number of NICS points) --> running
+#- implement local Z-Matrix for positioning of Bq Points --> solved
 - implement *.bdf parser
 - use *.bdf pipeline for rendering software independent animations
 (use BatchMol to create *.bdf from  esp, mo, etc. and read with OrbVista)
 (implement as separate window; listbox with all steps in bdf, selections
 for cmap, opacity, clim etc., export options: mp4, glb, inc)
+- create html multi-page manual --> started
+
+
+Roadmap for next Version:
+
 - provide NMR Spectra plot for real atoms 
 (- add '*'-logic for saved/unsaved 'new' molecules (also mind 'NEB Tool'))
 - implement 'add monitor' for bond parameters, incl. export
@@ -7552,6 +7859,37 @@ completely different dataset
 #    or appends it as new, then rewrites the *.obd file to disk.
 # ==============================================================================
 
+# ==============================================================================
+# WORKFLOW: LOCAL Z-MATRIX NICS PLACEMENT & BATCHMOL STACK EXPORT (ORBVISTA)
+# ==============================================================================
+# 1. Selection & Context Menu ("Bq Position Helper"):
+#    - Selecting 3 real reference atoms (Z > 0) and 1 dummy atom (Bq, Z <= 0)
+#      enables "Add Local Z-Matrix to NICS-Stack" in the right-click menu.
+#    - Indices are automatically sorted so the 3 anchor atoms occupy rows 1-3
+#      and the target Bq atom is always placed at row 4 (index 3).
+#    - Once at least one point is stored, additional menu actions appear to
+#      copy '--zmat_pts="..."', write a BatchMol input file, or clear the stack.
+#
+# 2. Non-Modal Bidirectional Editing:
+#    - z_ma_editor opens in non-modal mode (camera rotation/zoom remains active)
+#      with rows 1-3 locked (read-only) and global 0-based indices displayed.
+#    - Editing distance (r), angle (theta), or dihedral (phi) in row 4 updates
+#      the Bq position live in 3D space using 3 anchor atoms (atom_0, atom_1, atom_2)
+#      to preserve spatial orientation without reflection.
+#    - Closing via (X) or Escape emits 'editor_closed' and restores the backup
+#      coordinates (initial_points) while cleaning up temporary dataset entries.
+#
+# 3. Dataset & Session Persistence:
+#    - Clicking "Apply" stores/overwrites the 6 parameters (ref_r, ref_theta,
+#      ref_phi, r, theta, phi) in 'self.nics_stack[bq_id]' and syncs it directly
+#      into the active 'MoleculeData' object ('self.data_.nics_stack').
+#    - Switching between loaded datasets automatically restores the corresponding
+#      NICS stack, and saving/loading OrbVista sessions preserves all stack entries.
+#    - Since all references point strictly to real atoms (Z > 0), stack entries
+#      are completely order-invariant and independent of each other.
+# ==============================================================================
+
+
 """
 =====================================================================
 ORBVISTA GRAPHICAL USER INTERFACE (GUI) - MAIN MENU BAR STRUCTURE
@@ -7568,9 +7906,9 @@ ORBVISTA GRAPHICAL USER INTERFACE (GUI) - MAIN MENU BAR STRUCTURE
 
 2. FILE MENU (Data Ingestion & Import Pipeline)
    The primary entry point for reading atomistic geometries, electronic structure logs, and volumetric grids.
-   - Import XYZ        : Imports Cartesian molecular geometries (single point or trajectory).
-   - Import Z-MATRIX   : Reads internal coordinate topologies.
-   - Import LOG        : Parses standard output logs from quantum chemistry codes 
+   - Load XYZ        : Imports Cartesian molecular geometries (single point or trajectory).
+   - Load Z-MATRIX   : Reads internal coordinate topologies.
+   - Load LOG File   : Parses standard output logs from quantum chemistry codes 
                          (ORCA, NWChem, Psi4, MOPAC, PySCF NICS - from OrbVista created inputs).
    - Load MO Cube      : Loads Gaussian-style CUBE grids containing Molecular Orbitals.
    - Load Density Cube : Loads CUBE grids for electron density distributions.
@@ -7580,7 +7918,8 @@ ORBVISTA GRAPHICAL USER INTERFACE (GUI) - MAIN MENU BAR STRUCTURE
    - Load ESP Cube (GPAW)  : Volumetric ESP loader tailored for GPAW outputs.
    - Load MOLDEN File  : Ingests Molden formats for wavefunctions.
    - Load FCHK File    : Parses Gaussian Formatted Checkpoint files for structural analysis.
-
+    #### BDF ####
+   
 3. PLOT MENU (Visualization & Scalar/Vector Field Rendering)
    Maps loaded data onto specific visual 3D representations inside the PyVista canvas.
    - MO/Dens/Band (Cube) : Renders isosurfaces from loaded spatial volumetric CUBE grids.
@@ -7616,6 +7955,7 @@ ORBVISTA GRAPHICAL USER INTERFACE (GUI) - MAIN MENU BAR STRUCTURE
    - NEB (Nudged Elastic Band) Tool : Launches the NEB Helper Tool to prepare Inputs for NEB calculations,
                           synchronize Atom Order/Numbering (manually or automapping via Geometry Overlay),
                           and optionally suggests TS candidates via linear interpolation.
+   #### BDF 
 
 6. HELP MENU (Documentation & Attribution)
    User support and software release information.
