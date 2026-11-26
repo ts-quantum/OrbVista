@@ -83,7 +83,7 @@ from modules.output_parser import (generate_vibration_trajectory)
 from modules.neb_tool import NEB_Tool
 from modules.nics import (cuboid, draw_nics_shell_geometry, NICS_Dialog, generate_radial_nics_points,
                   gen_bounding_plane, plot_nics_data, generate_iso_surface_nics_points,
-                  plot_tensor)
+                  plot_tensor, Tensor_Dialog)
 
 from modules.gen_input import (gen_mopac, gen_orca, gen_nwchem, gen_psi4_api, gen_psi4_file, 
                                gen_pyscf_nics)
@@ -526,6 +526,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.cyan_highlight_ids=[]
 
         self.nics_stack = {} # Bq Point Input for BatchMol
+        self.rep_type = None
         
         self.reordering_active = False
         
@@ -2329,6 +2330,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.label_tensor_scale.setVisible(False)
         self.tensor_scaling.setVisible(False)
         self.tensor_scaling.setValue(1.0)
+        self.rep_type = None
 
         self.input_v_min.setText("")
         self.input_v_max.setText("")
@@ -2365,6 +2367,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.ir_dialog = None
 
         self.fine_plane = self.scalar_title = self.min = self.max = None
+        self.plotter.clear_actors()
 
     def file_select(self):
         self.rest_file_select()
@@ -2430,7 +2433,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.lineEdit.setText(f"✅ Molecular geometry '{self.data_.name}' successfully loaded from XYZ file.")
             self.stackedWidget.setCurrentIndex(0)
 
-        if self.data_.nics_stack is not None:
+        if hasattr(self.data_, 'nics_stack') and self.data_.nics_stack is not None:
             self.nics_stack = self.data_.nics_stack
 
         # Case 2: Frequency File
@@ -3499,9 +3502,23 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.plotter.add_mesh(self.combined_arrows, **self.arrow_mesh_config)
 
     def tensor_scaling_changed(self):
-        self.plot_tensor_clicked()
+        if self.rep_type is not None:
+            scaling = True
+        else:
+            scaling = False
+        self.plot_tensor_clicked(scaling)
 
-    def plot_tensor_clicked(self):
+    def plot_tensor_clicked(self, scaling=False):
+        if not scaling:
+            dialog = Tensor_Dialog(parent=self)
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                # type: 'ellipsoid', 'dumbbell'
+                self.rep_type = dialog.get_data()
+            else:
+                # FIX: User cancelled the dialog -> stop execution cleanly without crashing!
+                self.lineEdit.setText("⚠️ NICS Tensor Plot canceled")
+                return
+
         self.plotter.clear_actors()
         #
         self.label_tensor_scale.setVisible(True)
@@ -3513,7 +3530,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
 
         scale = self.tensor_scaling.value()
         visual_obj, self.min, self.max = plot_tensor(self.data_.atom_types[self.id], self.data_.atom_points[self.id], 
-                                    self.data_.tensor_list, scale)
+                                    self.data_.tensor_list, self.rep_type, scale)
         meshes_to_combine = [mesh for mesh in visual_obj]
         
         title = f"NICS Tensor [ppm]"

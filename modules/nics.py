@@ -603,7 +603,32 @@ def plot_nics_data(types, points, surface, modus, nics_tensor, nics_data):
 
     return fine_plane, scalar_title, min(nics_array), max(nics_array), visual_objects
 
-def plot_tensor(types, points, tensor_list, scale=1.0):
+# Tensor Representation
+class Tensor_Dialog(QDialog):
+    def __init__(self, parent=None):  # Pass integer default
+        super().__init__(parent)
+        self.setWindowTitle("NICS Tensor Representation Setup")
+        self.setMinimumWidth(250)
+        layout = QVBoxLayout(self)
+
+        layout.addWidget(QLabel("Select Tensor Representation Type:"))
+
+        self.tensor_type = QComboBox(self)
+        surf = ['ellipsoid', 'dumbbell']
+        self.tensor_type.addItems(surf)
+        layout.addWidget(self.tensor_type)
+        
+        # OK and Cancel Buttons
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+        
+    def get_data(self):
+        # FIX: Returns the clean integer directly without lowercase/uppercase string method issues!
+        return self.tensor_type.currentText().strip()
+
+def plot_tensor(types, points, tensor_list, type='ellipsoid', scale=1.0):
     """
     Generates 3D PyVista ellipsoid meshes representing NICS shielding tensors
     at dummy (Bq) positions, colored by directional eigenvalue interpolation.
@@ -633,29 +658,58 @@ def plot_tensor(types, points, tensor_list, scale=1.0):
         s = np.sum(np.abs(eigenval))
         if s < 1e-8:
             s = 1.0  # Guard against division by zero
+
+        raw_ratios = np.abs(eigenval) / s
+        damped_ratios = 0.25 + 0.75*(raw_ratios / np.max(raw_ratios))
+        r_x, r_y, r_z = damped_ratios * scale
+
+        if type == 'ellipsoid':
+
+            # 4. Generate a standard ellipsoid centered at the local origin (0, 0, 0)
+            ellipsoid = pv.ParametricEllipsoid(
+                xradius=r_x, yradius=r_y, zradius=r_z,
+                center=(0.0, 0.0, 0.0),
+                u_res=40, v_res=40
+            )
+
+            # 5. Directional color interpolation (computed in local origin coordinates)
+            pts = ellipsoid.points
+            w_x = (pts[:, 0] / r_x) ** 2
+            w_y = (pts[:, 1] / r_y) ** 2
+            w_z = (pts[:, 2] / r_z) ** 2
             
-        r_x = max((np.abs(eigenval[0]) / s) * scale, 1e-4)
-        r_y = max((np.abs(eigenval[1]) / s) * scale, 1e-4)
-        r_z = max((np.abs(eigenval[2]) / s) * scale, 1e-4)
+            # Assign interpolated tensor scalar values to each surface vertex
+            tensor_scalars = w_x * eigenval[0] + w_y * eigenval[1] + w_z * eigenval[2]
+            ellipsoid.point_data["NICS_Tensor"] = tensor_scalars
 
-        # 4. Generate a standard ellipsoid centered at the local origin (0, 0, 0)
-        ellipsoid = pv.ParametricEllipsoid(
-            xradius=r_x, yradius=r_y, zradius=r_z,
-            center=(0.0, 0.0, 0.0),
-            u_res=40, v_res=40
-        )
+        elif type == 'dumbbell':
+            # 1. base dumbbell along the z-axis
+            rod = pv.Cylinder(
+                center=(0, 0, 0),      
+                direction=(0, 0, 1),   
+                radius=0.04,            
+                height=2.0,            
+                resolution=30          
+            )
+            sphere = pv.Sphere(radius=0.2, center=(0, 0, 0), theta_resolution=20, phi_resolution=20)
+            base_dumbbell = rod + sphere.translate((0, 0, 1.0), inplace=False) + sphere.translate((0, 0, -1.0), inplace=False)
 
-        # 5. Directional color interpolation (computed in local origin coordinates)
-        pts = ellipsoid.points
-        w_x = (pts[:, 0] / r_x) ** 2
-        w_y = (pts[:, 1] / r_y) ** 2
-        w_z = (pts[:, 2] / r_z) ** 2
-        
-        # Assign interpolated tensor scalar values to each surface vertex
-        tensor_scalars = w_x * eigenval[0] + w_y * eigenval[1] + w_z * eigenval[2]
-        ellipsoid.point_data["NICS_Tensor"] = tensor_scalars
+            # 2. Z-dumbbel (Eigenvalue 2)
+            db_z = base_dumbbell.scale(r_z, inplace=False)
+            db_z.point_data["NICS_Tensor"] = np.full(db_z.n_points, eigenval[2])
 
-        # 6. Build 4x4 affine transformation matrix for rotation and translation
+            # 3. Y-dumbbell (Eigenvalue 1) -> rotate 90° around X 
+            db_y = base_dumbbell.rotate_x(90, inplace=False).scale(r_y, inplace=False)
+            db_y.point_data["NICS_Tensor"] = np.full(db_y.n_points, eigenval[1])
+
+            # 4. X-dumbbell (Eigenvalue 0) -> rotate 90° around Y
+            db_x = base_dumbbell.rotate_y(90, inplace=False).scale(r_x, inplace=False)
+            db_x.point_data["NICS_Tensor"] = np.full(db_x.n_points, eigenval[0])
+
+            # 5. Merge all three dumbbell including their eigenvalue colors
+            ellipsoid = db_x.merge([db_y, db_z])
+            
+        # 6. 4x4-Transformationsmatrix für Rotation (Eigenvektoren) und Verschiebung (Bq-Zentrum)
         T_mat = np.eye(4)
         T_mat[0:3, 0:3] = eigenvec
         T_mat[0:3, 3] = center

@@ -198,7 +198,7 @@ charge {charge}
 {theory_block}
 {property_block}
 {dont_verify}
-geometry units angstroms noautoz 
+geometry units angstroms noautoz noautosym 
 {xyz_string}end
 
 {end_geom}
