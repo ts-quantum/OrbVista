@@ -96,6 +96,7 @@ from modules.class_frag_data import (initialize_fragment_database,
 from modules.class_mpl_canvas import MplCanvas
 from modules.two_d_slicing import two_d_slicing
 from modules.neb_tool import NEB_Tool
+from modules.bdf_viewer import BDF_Viewer
 from modules.ftir import IRSpecDialog
 
 from modules.help import HelpWindow, CreditsWindow
@@ -135,11 +136,10 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.orb_mesh = []
         self.color_pos = "#E24040B1"
         self.color_neg = "#26BBD269"
-        self.plotter.iren.add_observer("RightButtonPressEvent", self._on_right_click)
         self.plotter.picker = vtk.vtkPropPicker() 
         self.ESP_mesh = None
        
-        # Zwingt den PyVista-Interactor, ALLE wichtigen Tasten (inkl. Enter/Space/Escape) an Qt weiterzureichen
+        # Forces the PyVista interactor to forward ALL key events (including Enter/Space/Escape) to Qt
         self.plotter.iren.add_observer("KeyPressEvent", lambda interactor, event: self.keyPressEvent(QtGui.QKeyEvent(
             QtCore.QEvent.Type.KeyPress, 
             QtCore.Qt.Key_Return if interactor.GetKeySym() in ['Return', 'KP_Enter', 'space'] else (
@@ -150,7 +150,6 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             QtCore.Qt.KeyboardModifier.NoModifier,
             interactor.GetKeySym() if interactor.GetKeySym() else ""
         )))
-        self.plotter.picker = vtk.vtkPropPicker() 
         # mesh picker
         self.plotter.enable_mesh_picking(
                 callback=lambda mesh: self.on_atom_picked(mesh),
@@ -245,6 +244,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.freq_model = QStringListModel()
         self.freq_view.setModel(self.freq_model)
         self.freq_view.clicked.connect(self.freq_select)
+        self.amplitude.setValue(0.4)
+        self.amplitude.valueChanged.connect(self.amplitude_changed)
         #mo_list
         self.mo_list_model = QStringListModel()
         self.mo_list.setModel(self.mo_list_model)
@@ -276,7 +277,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.actionread_log.setText("📥 Load Log File")
         self.actionLoad_molden_file.setText("📥 Load MOLDEN File")
         self.actionLoad_fchk_file.setText("📥 Load FCHK File")
-        # BDF
+        self.actionLoad_BDF.setText("🗄️ Load BDF File")
         
         # Volumetric Cube Ingestion (Gaussian/ORCA & GPAW)
         self.actionLoad_MO_cube.setText("📦 Load MO Cube")
@@ -308,7 +309,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         
         # Auxiliary Analytical Modules & Documentation
         self.action2d_slicing.setText("📊 2D Plane Slicing")
-        self.actionNEB_Tool.setText("🛣️ NEB (Nudged Elastic Band) Tool")
+        self.actionNEB_Tool.setText("⛰️ NEB (Nudged Elastic Band) Tool")
+        self.actionBDF_Viewer.setText("🎞️ BDF Player")
         # BDF
         self.actionHelp.setText("❓ Manual")
         self.actionCredits.setText("ℹ️ Credits & About")
@@ -333,6 +335,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.actionLoad_ESP_cube.triggered.connect(self.load_esp_cube)
         self.actionLoad_molden_file.triggered.connect(self.load_molden)
         self.actionLoad_fchk_file.triggered.connect(self.load_fchk)
+
+        self.actionLoad_BDF.triggered.connect(self.load_bdf)
         
         self.action_draw_mo_cube.triggered.connect(self.draw_mo_cube)
         self.action_draw_esp_cube.triggered.connect(self.draw_esp_cube)
@@ -359,6 +363,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.save_mopac.triggered.connect(self.save_mopac_clicked)
         self.action2d_slicing.triggered.connect(self.open_2d_slicing)
         self.actionNEB_Tool.triggered.connect(self.neb_tool)
+        self.actionBDF_Viewer.triggered.connect(self.bdf_viewer)
 
         self.clear.clicked.connect(self.clear_clicked)
         self.new_molecule.clicked.connect(self.new_molecule_clicked)
@@ -590,7 +595,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 self.plotter.remove_scalar_bar()
         except:
             None
-        if self.autoscale.isChecked():
+        if self.autoscale.isChecked() or self.input_v_min.text() == '' or self.input_v_max.text() == '':
             self.input_v_min.setText(str(round(v_min, 4)))
             self.input_v_max.setText(str(round(v_max, 4)))
         else:
@@ -1675,6 +1680,47 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                         pass
             del dialog
 
+#### BDF Viewer #####
+    def bdf_viewer(self):
+        # Sanity check for empty viewports before launching the structural interpolator
+        ######
+        bdf_dict = {
+            key: data_obj
+            for key, data_obj in self.dataset_dict.items()
+            if getattr(data_obj, 'type', None) == 'bdf'
+        }
+
+        if not bdf_dict:
+            QMessageBox.information(self, "BDF Player", "No BatchMol Data Files (BDF) found!")
+            return
+        
+        dialog = BDF_Viewer(self, bdf_dict)
+        # 2. FIX: Force Qt to trigger deep C++ widget destruction immediately upon window closure
+        dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        
+        # Execute 
+        result = dialog.exec()
+
+        # --- HELPER FUNCTION FOR ATOMIC RESOURCE DISMANTLING ---
+        def safe_dismantle_dlg(dlg):
+            # A. Cleanly close the genuine PyVista 3D Plotter context
+            if hasattr(dlg, 'plotter') and dlg.plotter is not None:
+                try:
+                    dlg.plotter.close()
+                except Exception:
+                    pass
+
+        # CASE A: The user confirmed and pressed APPLY / ACCEPT
+        if result == QtWidgets.QDialog.DialogCode.Accepted:
+            safe_dismantle_dlg(dialog)
+            del dialog
+            return
+        
+        # CASE B: User canceled or closed the window via 'X'
+        else:
+            safe_dismantle_dlg(dialog)
+            del dialog
+
 ### Import and File Management
     def set_file_focus(self, key):
         start_index = self.list_model.index(0,0)
@@ -2221,7 +2267,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 try:
                     new_data = MoleculeData.from_fchk(name)
                     
-                    # Guard: Falls das Einlesen der Formatted Checkpoint Datei fehlgeschlagen ist
+                    # Guard: if reading of the Formatted Checkpoint File failes
                     if not new_data or new_data.name == "error":
                         failed_files.append(f"- {fname}: not a valid fchk file format")
                         continue
@@ -2245,6 +2291,57 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 QtWidgets.QMessageBox.critical(
                     self, 
                     "FCHK Import Errors", 
+                    f"The following file(s) failed to import:\n\n{error_text}"
+                )
+
+            # === 2. SAFE FOCUS GUARD  ===
+            if last_successful_key:
+                self.set_file_focus(last_successful_key)
+            elif current:
+                self.set_file_focus(current[-1])
+
+    def load_bdf(self):
+        files, _ = QtWidgets.QFileDialog.getOpenFileNames(
+            self, "Load BDFfile", "", "output file (*.bdf)"
+        )
+        if files:
+            current = self.list_model.stringList()
+            failed_files = []
+            last_successful_key = None
+
+            for name in files:
+                fname = os.path.basename(name)
+                try:
+                    new_data = MoleculeData.load_bdf(name)
+                    new_data.type = 'bdf'
+                    new_data.is_gpaw = False
+                    new_data.name = fname
+                    new_data.energies = np.zeros(len(new_data.atom_points))
+                    
+                    # Guard: 
+                    if not new_data or new_data.name == "error":
+                        failed_files.append(f"- {fname}: not a valid bdf file format")
+                        continue
+                    # if dataset name already exists
+                    if fname in current:
+                        k_name = self.create_new_name(fname)
+                    else:
+                        k_name = fname
+                    self.dataset_dict[k_name] = new_data
+                    current.append(k_name)
+                    last_successful_key = k_name  # 
+                except Exception as e:
+                    failed_files.append(f"- {fname}: {e}")
+                        
+            # Sync
+            self.list_model.setStringList(current)
+
+            # === 1. POP-UP  ===
+            if failed_files:
+                error_text = "\n".join(failed_files)
+                QtWidgets.QMessageBox.critical(
+                    self, 
+                    "BDF Import Errors", 
                     f"The following file(s) failed to import:\n\n{error_text}"
                 )
 
@@ -2358,6 +2455,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.data_ = None
         self.id = None
 
+        self.amplitude.setValue(0.4)
         #close potentially open IR Spec Dialog
         if self.ir_dialog is not None:
             try:
@@ -2521,6 +2619,14 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                     orbital_strings.append(label)
                 self.mo_models[j].setStringList(orbital_strings)
             self.stackedWidget.setCurrentIndex(2)
+
+        elif self.data_.type == 'bdf':
+            self.id = 0
+            self.init(self.data_)
+            self.plot_picked(self.data_, 0)
+            self.lineEdit.setText(f"✅ BatchMol Data File '{self.data_.name}' successfully loaded.")
+            self.stackedWidget.setCurrentIndex(0)
+
         self._redraw_and_render(self.data_)
 
     # Context Menu 'File Select'
@@ -2661,8 +2767,17 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 target_index, 
                 QItemSelectionModel.SelectionFlag.ClearAndSelect
             )
+
+    def amplitude_changed(self):
+        # check for dataset
+        if not hasattr(self, 'data_') or not getattr(self.data_, 'modes', None):
+            return
+
+        index = self.freq_view.currentIndex()
+        if index.isValid():
+            self.freq_select(index)
         
-    def freq_select(self,index):
+    def freq_select(self, index):
         base_geometry = self.data_.points
         modes_dict = self.data_.modes
       
@@ -2672,8 +2787,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         active_mode = n_mode if n_mode in modes_dict else list(modes_dict.keys())[0]
 
         n_steps = 24
+        ampl = self.amplitude.value()
         # Generate the artificial vibration trajectory (n_steps)
-        vib_trajectory = generate_vibration_trajectory(base_geometry, modes_dict[active_mode], steps=n_steps)
+        vib_trajectory = generate_vibration_trajectory(base_geometry, modes_dict[active_mode], amplitude=ampl, steps=n_steps)
 
         self.data_.atom_points = vib_trajectory
 
@@ -2799,7 +2915,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
     def next_animation_frame_0(self):
         self.next_frame(0)
     def prev_animation_frame_0(self):
-            self.next_frame(0, dir=-1)
+        self.next_frame(0, dir=-1)
 
 #### Save xyz, mopac etc.
     def save_xyz_clicked(self):
@@ -7495,7 +7611,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             return
 
         # Generate the artificial vibration trajectory
-        points = generate_vibration_trajectory(base_geometry, modes_dict[active_mode], steps=n_steps)
+        ampl = self.amplitude.value()
+        points = generate_vibration_trajectory(base_geometry, modes_dict[active_mode], amplitude=ampl, steps=n_steps)
 
         # Copy static atom types from the original data
         static_types = np.array(self.data_.types, dtype=int).flatten()
@@ -7517,6 +7634,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.freq_thread.error.connect(self.on_freq_error)
             self.freq_thread.start()
             # user termination see: 'self.abort'
+        
         elif mode == 'POVRay':
             length = int(len(types))
             obj_name = path_obj.stem  # Descriptive name for the array inside the .inc code
@@ -7567,6 +7685,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.progressBar.setVisible(False)
             self.abort.setVisible(False)
             self.lineEdit.setText(f"✅ POV-Ray animation sequence successfully exported!")
+        
         elif mode == 'mp4':
             # load Plugin
             try:
@@ -7935,7 +8054,7 @@ ORBVISTA GRAPHICAL USER INTERFACE (GUI) - MAIN MENU BAR STRUCTURE
    - Load ESP Cube (GPAW)  : Volumetric ESP loader tailored for GPAW outputs.
    - Load MOLDEN File  : Ingests Molden formats for wavefunctions.
    - Load FCHK File    : Parses Gaussian Formatted Checkpoint files for structural analysis.
-    #### BDF ####
+   - Load BDF File     : Open BatchMol DataFile (BDF) 
    
 3. PLOT MENU (Visualization & Scalar/Vector Field Rendering)
    Maps loaded data onto specific visual 3D representations inside the PyVista canvas.
@@ -7972,7 +8091,7 @@ ORBVISTA GRAPHICAL USER INTERFACE (GUI) - MAIN MENU BAR STRUCTURE
    - NEB (Nudged Elastic Band) Tool : Launches the NEB Helper Tool to prepare Inputs for NEB calculations,
                           synchronize Atom Order/Numbering (manually or automapping via Geometry Overlay),
                           and optionally suggests TS candidates via linear interpolation.
-   #### BDF 
+   - BDF Player         : Animate bdf files from OrbVista and export as mp4, blender (glb) and povray (inc) 
 
 6. HELP MENU (Documentation & Attribution)
    User support and software release information.

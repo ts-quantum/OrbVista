@@ -382,7 +382,7 @@ class Ui_MainWindow(object):
 
         self.label_tensor_scale = QLabel(self.dens)
         self.label_tensor_scale.setObjectName(u"label_tensor_scale")
-        self.label_tensor_scale.setGeometry(QRect(280, 100, 81, 16))
+        self.label_tensor_scale.setGeometry(QRect(280, 100, 91, 16))
         self.tensor_scaling = QDoubleSpinBox(self.dens)
         self.tensor_scaling.setObjectName(u"tensor_scaling")
         self.tensor_scaling.setGeometry(QRect(280, 120, 68, 24))
@@ -704,9 +704,31 @@ class Ui_MainWindow(object):
         self.label_6 = QLabel(self.freq)
         self.label_6.setObjectName(u"label_6")
         self.label_6.setGeometry(QRect(0, 20, 141, 16))
-        self.animate_freq = QPushButton(self.freq)
+        self.widget = QWidget(self.freq)
+        self.widget.setObjectName(u"widget")
+        self.widget.setGeometry(QRect(-10, 290, 241, 36))
+        self.horizontalLayout_4 = QHBoxLayout(self.widget)
+        self.horizontalLayout_4.setObjectName(u"horizontalLayout_4")
+        self.horizontalLayout_4.setContentsMargins(0, 0, 0, 0)
+        self.animate_freq = QPushButton(self.widget)
         self.animate_freq.setObjectName(u"animate_freq")
-        self.animate_freq.setGeometry(QRect(0, 290, 113, 32))
+
+        self.horizontalLayout_4.addWidget(self.animate_freq)
+
+        self.label_9 = QLabel(self.widget)
+        self.label_9.setObjectName(u"label_9")
+
+        self.horizontalLayout_4.addWidget(self.label_9)
+
+        self.amplitude = QDoubleSpinBox(self.widget)
+        self.amplitude.setObjectName(u"amplitude")
+        self.amplitude.setMinimum(0.010000000000000)
+        self.amplitude.setMaximum(5.000000000000000)
+        self.amplitude.setSingleStep(0.100000000000000)
+        self.amplitude.setValue(0.400000000000000)
+
+        self.horizontalLayout_4.addWidget(self.amplitude)
+
         self.stackedWidget.addWidget(self.freq)
         self.mol = QWidget()
         self.mol.setObjectName(u"mol")
@@ -836,8 +858,8 @@ class Ui_MainWindow(object):
 
         self.retranslateUi(MainWindow)
 
-        self.tabWidget.setCurrentIndex(1)
-        self.stackedWidget.setCurrentIndex(0)
+        self.tabWidget.setCurrentIndex(0)
+        self.stackedWidget.setCurrentIndex(1)
         self.mo_tab.setCurrentIndex(0)
 
 
@@ -846,13 +868,13 @@ class Ui_MainWindow(object):
 
     def retranslateUi(self, MainWindow):
         MainWindow.setWindowTitle(QCoreApplication.translate("MainWindow", u"MainWindow", None))
-        self.actionread_xyz.setText(QCoreApplication.translate("MainWindow", u"Import XYZ", None))
+        self.actionread_xyz.setText(QCoreApplication.translate("MainWindow", u"Load XYZ", None))
         self.actionQuit.setText(QCoreApplication.translate("MainWindow", u"Quit", None))
         self.save_xyz.setText(QCoreApplication.translate("MainWindow", u"Export XYZ File", None))
         self.save_mopac.setText(QCoreApplication.translate("MainWindow", u"Export MOPAC Z-Matrix", None))
-        self.actionread_log.setText(QCoreApplication.translate("MainWindow", u"Import LOG", None))
+        self.actionread_log.setText(QCoreApplication.translate("MainWindow", u"Load LOG File", None))
         self.actionlargeprint.setText(QCoreApplication.translate("MainWindow", u"largeprint", None))
-        self.actionread_z_ma.setText(QCoreApplication.translate("MainWindow", u"Import Z-Matrix", None))
+        self.actionread_z_ma.setText(QCoreApplication.translate("MainWindow", u"Load Z-Matrix", None))
         self.actionSave_input.setText(QCoreApplication.translate("MainWindow", u"Input", None))
         self.action2d_slicing.setText(QCoreApplication.translate("MainWindow", u"2D Plane Slicing", None))
         self.actionNEB_Tool.setText(QCoreApplication.translate("MainWindow", u"NEB (Nudged Elastic Band) Tool", None))
@@ -892,7 +914,7 @@ class Ui_MainWindow(object):
         self.actionerase_session.setText(QCoreApplication.translate("MainWindow", u"Clear Session", None))
         self.actionTensor_Plot.setText(QCoreApplication.translate("MainWindow", u"NICS Tensor Representation", None))
         self.actionBDF_Viewer.setText(QCoreApplication.translate("MainWindow", u"BDF Viewer", None))
-        self.actionLoad_BDF.setText(QCoreApplication.translate("MainWindow", u"Load BDF", None))
+        self.actionLoad_BDF.setText(QCoreApplication.translate("MainWindow", u"Load BDF File", None))
         self.label_2.setText(QCoreApplication.translate("MainWindow", u"Select File", None))
         self.formula_label.setText(QCoreApplication.translate("MainWindow", u"Formula", None))
         self.delete_atom.setText(QCoreApplication.translate("MainWindow", u"Delete Atom(s)", None))
@@ -928,7 +950,7 @@ class Ui_MainWindow(object):
         self.label_29.setText(QCoreApplication.translate("MainWindow", u"Clim Max", None))
         self.check_scalar_bar.setText(QCoreApplication.translate("MainWindow", u"Show ScaleBar", None))
         self.autoscale.setText(QCoreApplication.translate("MainWindow", u"Autoscale", None))
-        self.label_tensor_scale.setText(QCoreApplication.translate("MainWindow", u"Tensor Scale", None))
+        self.label_tensor_scale.setText(QCoreApplication.translate("MainWindow", u"Tensor Scaling", None))
         self.tabWidget.setTabText(self.tabWidget.indexOf(self.dens), QCoreApplication.translate("MainWindow", u"Settings", None))
         self.bounding_box.setText(QCoreApplication.translate("MainWindow", u"Bounding Box", None))
         self.clear_bqs.setText(QCoreApplication.translate("MainWindow", u"Clear Bqs", None))
@@ -981,6 +1003,7 @@ class Ui_MainWindow(object):
         self.label_3.setText(QCoreApplication.translate("MainWindow", u"Select Step", None))
         self.label_6.setText(QCoreApplication.translate("MainWindow", u"Select Vibration Mode", None))
         self.animate_freq.setText(QCoreApplication.translate("MainWindow", u"Play / Pause", None))
+        self.label_9.setText(QCoreApplication.translate("MainWindow", u"Amplitude", None))
         self.mo_tab.setTabText(self.mo_tab.indexOf(self.tab_alpha), QCoreApplication.translate("MainWindow", u"alpha", None))
         self.mo_tab.setTabText(self.mo_tab.indexOf(self.tab_beta), QCoreApplication.translate("MainWindow", u"beta", None))
         self.label_5.setText(QCoreApplication.translate("MainWindow", u"Select Molecular Orbital", None))

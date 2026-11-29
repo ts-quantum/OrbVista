@@ -4,6 +4,7 @@ import pyvista as pv
 import pyscf.tools.molden as molden_tools
 from pyscf import data, lib, gto
 from cclib.io import ccread
+import pickle, gzip
 
 from modules.output_parser import (parse_orca_output, parse_nwchem_output, 
                            parse_orca_frequencies_2, parse_nwchem_frequencies_2, 
@@ -752,4 +753,9 @@ class MoleculeData:
             orb_labels=orb_labels,
             spin=mol.spin
         )
-   
+
+    @classmethod
+    def load_bdf(cls, filename):
+        """Loads and decompresses the binary checkpoint directly back into memory within milliseconds."""
+        with gzip.open(filename, 'rb') as f:
+            return pickle.load(f) 

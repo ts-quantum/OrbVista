@@ -461,7 +461,7 @@ def plot_nics_data(types, points, surface, modus, nics_tensor, nics_data):
     real_types = [all_types[idx] for idx in real_indices]
     nics_points = np.array([all_points[idx] for idx in nics_indices])
 
-    if surface == 'plane':
+    if surface in {'plane', 'radial'}:
         # 1. Determine the exact geometric center
         center = nics_points.mean(axis=0)
 
@@ -510,7 +510,7 @@ def plot_nics_data(types, points, surface, modus, nics_tensor, nics_data):
         transformation_matrix[0:3, 3] = center    # Inject the spatial translation shift
 
         # Apply the transformation matrix directly to the mesh points in-place
-        fine_plane.transform(transformation_matrix)
+        fine_plane.transform(transformation_matrix, inplace=True)
 
     elif surface == 'ellipsoid': 
         # Determine the semi-axes for the high-resolution visualization ellipsoid
@@ -525,7 +525,7 @@ def plot_nics_data(types, points, surface, modus, nics_tensor, nics_data):
             u_res=100, v_res=100
         )
 
-    elif surface == 'iso-surface': 
+    elif surface in {'iso-surface', 'iso'}: 
         fine_plane = reconstruct_rbf_surface(nics_points, grid_resolution=30)
         #fine_plane = reconstruct_deformed_ellipsoid(nics_points) # alternative surface interpolation
 
@@ -538,7 +538,7 @@ def plot_nics_data(types, points, surface, modus, nics_tensor, nics_data):
         visual_objects = []
 
          # Pre-compute structural surface normals if we are mapping onto the real reconstructed shell
-        if surface == 'iso-surface':
+        if surface in {'iso-surface', 'iso'}:
             # This extracts the exact physical orthogonal vector for every vertex point!
             mesh_with_normals = fine_plane.compute_normals(cell_normals=False, point_normals=True)
             surface_normals = mesh_with_normals.point_data["Normals"]
@@ -548,11 +548,11 @@ def plot_nics_data(types, points, surface, modus, nics_tensor, nics_data):
             # It is the same for all points on a flat plane.
             # For an ellipsoid, it is the local surface vector at the point.
 
-            if surface == 'plane':
+            if surface in {'plane', 'radial'}:
                 n_i = get_normal_for_point(i, nics_points) 
             elif surface == 'ellipsoid':
                 n_i = get_ellipsoid_normal_for_point(i,nics_points,center,[a,b,c] )
-            elif surface == 'iso-surface':
+            elif surface in {'iso-surface', 'iso'}:
                 # === NEW: Use the true geometric surface normal of the reconstructed mesh ===
                 # We find the closest vertex on the high-res mesh to our original Bq point
                 closest_id = fine_plane.find_closest_point(nics_points[i])
@@ -573,7 +573,7 @@ def plot_nics_data(types, points, surface, modus, nics_tensor, nics_data):
             sigma_zz = np.dot(n_i.T, np.dot(tensor, n_i))
             nics_data.append(-sigma_zz)
 
-    elif modus == 'isotropic':
+    elif modus in {'isotropic', 'iso'}:
         visual_objects = []
         # Use the isotropic parser
         scalar_title = "NICS_Isotropic (ppm)"
