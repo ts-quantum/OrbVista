@@ -137,6 +137,53 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         self.animation_timer_0.timeout.connect(self.next_animation_frame_0)
         self.animation_timer_0.setInterval(1)
 
+
+    """
+    @staticmethod
+    def _unpack_mesh(packed, scalar_name="Scalar"):
+        if not packed:
+            return None
+        m = pv.PolyData(packed["vertices"], packed["faces"])
+        if "scalars" in packed:
+            m.point_data[scalar_name] = packed["scalars"]
+        return m
+
+    def _plot_bdf_overlay(self, frame_idx):
+        b_type = getattr(self.data_, 'bdf_type', 'nics')
+
+        # 1. NICS (bestehende Logik bleibt unverändert)
+        if b_type == 'nics':
+            # ... dein bestehender plot_nics_data / plot_tensor Block ...
+            return
+
+        surf_entry = self.data_.surfaces[frame_idx]
+
+        # 2. MO & SPIN (zwei Phasen: pos & neg, inkl. _orbital_index für Rechtsklick-Farbwechsel)
+        if b_type in {'mo', 'spin'}:
+            mesh_pos = self._unpack_mesh(surf_entry.get("pos"))
+            mesh_neg = self._unpack_mesh(surf_entry.get("neg"))
+
+            if mesh_pos is not None:
+                act_pos = self.plotter.add_mesh(mesh_pos, color=self.color_pos,
+                                                opacity=self.opacity, smooth_shading=True)
+                act_pos._orbital_index = 0
+            if mesh_neg is not None:
+                act_neg = self.plotter.add_mesh(mesh_neg, color=self.color_neg,
+                                                opacity=self.opacity, smooth_shading=True)
+                act_neg._orbital_index = 1
+
+        # 3. ESP & SPIN-M (Skalar-mapped Surface)
+        elif b_type in {'esp', 'spin-m'}:
+            esp_mesh = self._unpack_mesh(surf_entry, scalar_name="Scalar")
+            if esp_mesh is not None:
+                self.plotter.add_mesh(esp_mesh, scalars="Scalar", cmap=self.color,
+                                      clim=[self.min, self.max], opacity=self.opacity,
+                                      smooth_shading=True)
+
+    
+    """
+
+
     #  ----  General Procedures  -------
     def prep_esp(self,v_min,v_max,esp_mesh,act_scalars, scalar_title="ESP [a.u.]", remove = True):
         try:
@@ -228,39 +275,31 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         if hasattr(style, 'SetDollyMotionFactor'):
             style.SetDollyMotionFactor(0.0)
         self.plotter.iren.terminate_app()
-        
         # Debounce/anti-bounce mechanism to suppress rapid consecutive clicks
         if hasattr(self, '_menu_closed_timestamp') and self._menu_closed_timestamp is not None:
             if time.time() - self._menu_closed_timestamp < 0.25:
                 self._menu_closed_timestamp = None
                 return
-            self._menu_closed_timestamp = None
-            
+            self._menu_closed_timestamp = None 
         # Extract 2D display click positions from the window interactor
         click_pos = self.plotter.iren.get_event_position()
-        
         # Execute standard VTK raycast picking at display coordinates
         self.plotter.picker.PickProp(click_pos[0], click_pos[1], self.plotter.renderer)
         picked_actor = self.plotter.picker.GetActor()
         world_pos = np.array(self.plotter.picker.GetPickPosition())[:3]   
-
         # --- 3D World Coordinate Compensation (Raycasting Core) ---
         focal_point = np.array(self.plotter.camera.focal_point)
         camera_pos = np.array(self.plotter.camera.position)
-        
         coordinate = vtk.vtkCoordinate()
         coordinate.SetCoordinateSystemToDisplay()
         coordinate.SetValue(click_pos[0], click_pos[1], 0.0) 
         raw_world = coordinate.GetComputedWorldValue(self.plotter.renderer)
         computed_3d = np.array(raw_world)[:3]
-        
         ray_dir = computed_3d - camera_pos
         ray_dir_norm = ray_dir / np.linalg.norm(ray_dir)
-        
         # Identify if a transparent orbital mesh was hit by the raycast
         is_orbital_hit = False
         is_orbital_hit = (picked_actor is not None and getattr(picked_actor, "_orbital_index", None) is not None)
-
         # If click hit empty space or an orbital, project fallback 3D coordinates onto the focal plane
         if np.all(world_pos == 0.0) or is_orbital_hit:
             cam_dir = focal_point - camera_pos
@@ -270,8 +309,6 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             fallback_pos = camera_pos + ray_dir_norm * proj_distance
             if np.all(world_pos == 0.0):
                 world_pos = fallback_pos
-                
-        
         # Initialize flat context menu with elegant custom dark layout styling
         menu = QMenu(self)
         bgr_color = "#19135B"
@@ -284,9 +321,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             f"QMenu::item:selected {{ background-color: {bgr_sel_color}; color: {txt_color}; }}"
             f"QMenu::separator {{ height: 2px; background-color: {sep_color}; margin: 4px; }}"
         )
-
-        action_map = {}
-        
+        action_map = {} 
         # SECTION 1: Orbital properties (Injected if an orbital layer is pierced)
         if is_orbital_hit:
             action_map[menu.addAction("🔮 Change Orbital Color")] = lambda: self._change_orbital_color(picked_actor)
@@ -294,29 +329,31 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         action_map[menu.addAction("🎞️ Export MP4 Video")] = lambda: self.export(mode='mp4')
         action_map[menu.addAction("🎬 Export POV-Ray INC")] = lambda: self.export(mode='pov')
         action_map[menu.addAction("🎬 Export Blender GLB")] = lambda: self.export(mode='bld')
-            
         # Execute menu modally at current screen cursor positions
-        selected_action = menu.exec(QCursor.pos())      
+        selected_action = menu.exec(QCursor.pos())  
+
+        # NEU: VTK-Zoom sofort beenden, BEVOR der Export einen QFileDialog öffnet!
+        if hasattr(self.plotter.iren, 'RightButtonReleaseEvent'):
+            self.plotter.iren.RightButtonReleaseEvent()
+        iren_style = self.plotter.iren.get_interactor_style()
+        if iren_style is not None and hasattr(iren_style, 'EndDolly'):
+            iren_style.EndDolly()    
         
         # Map out and fire corresponding dynamic callback from the dictionary
         if selected_action in action_map:
             action_map[selected_action]()
-            
         # =====================================================================
         # QT-VTK HYBRID UNBLOCKING ENGINE
         # =====================================================================
         # 1. Force Qt to process all lingering window and menu events immediately.
         QCoreApplication.processEvents()
-        
         # 2. Force the internal VTK state machine to drop any active interaction modes
         if hasattr(self.plotter.iren, 'RightButtonReleaseEvent'):
             self.plotter.iren.RightButtonReleaseEvent()
-    
         iren_style = self.plotter.iren.get_interactor_style()
         if iren_style is not None:
             if hasattr(iren_style, 'EndDolly'): iren_style.EndDolly()
             if hasattr(iren_style, 'EndInteraction'): iren_style.EndInteraction()
-
         # 3. FIX: Fetch the TRUE underlying Qt QWidget wrapper instead of the pure C++ Iren!
         # PyVista stores the actual interactive QWidget canvas inside 'self.plotter.app_window' 
         # or as the direct parent of the interactor pipeline.
@@ -326,27 +363,24 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         elif hasattr(self.plotter, 'iren') and hasattr(self.plotter.iren, 'GetContainerId'):
             # Fallback wrapper check for native VTK container bindings
             qt_interactor_widget = self.plotter.render_window.GetInteractor()
-
+        
         # If those attributes differ in your pyvista setup, 'self.plotter' itself acts as the QWidget container
         if qt_interactor_widget is None:
             qt_interactor_widget = self.plotter
-
+        
         # Now sendEvent succeeds perfectly because 'qt_interactor_widget' inherits from QObject!
         if qt_interactor_widget is not None:
             # 1. Fetch the active hardware mouse pointer device context from the OS window handles
             mouse_device = QPointingDevice.primaryPointingDevice()
-            
             # 2. Instantiate QEnterEvent using strict position-based arguments:
             # Signature: QEnterEvent(localPos, scenePos, globalPos, device)
             null_pos = QPointF(0.0, 0.0)
             fake_enter = QEnterEvent(null_pos, null_pos, null_pos, mouse_device)
-            
             # 3. Fire events safely down the pipeline
             QCoreApplication.sendEvent(qt_interactor_widget, fake_enter)
-            
             fake_focus = QEvent(QEvent.Type.FocusIn)
             QCoreApplication.sendEvent(qt_interactor_widget, fake_focus)
-
+        
         # 4. Update timestamps to clear anti-prell locks
         self._menu_closed_timestamp = time.time()
         
@@ -354,11 +388,10 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         self.plotter.iren.initialize()
         if hasattr(self.plotter.iren, 'InvokeEvent'):
             self.plotter.iren.InvokeEvent("MouseMoveEvent")
-            
+        
         # 6. Force OS window handles to release focus constraints back to main process
         if hasattr(self.plotter.iren, 'ForceFocus'):
             self.plotter.iren.ForceFocus()
-            
         self.activateWindow()
         self.plotter.setFocus()
         
@@ -378,7 +411,6 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 Qt.KeyboardModifier.NoModifier
             )
             qt_interactor_widget.mouseReleaseEvent(fake_release)
-            
         # Trigger an immediate graphical update pass
         self.plotter.render()
 
@@ -797,6 +829,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 #for mesh, args in visual_objects:
                     # IMPORTANT reset_camera=False, to keep camera focus steady
                 #    plotter.add_mesh(mesh, reset_camera=False, smooth_shading=True, **args)
+                
                 self.id = i
                 self.plot(reset=False)
 
@@ -878,7 +911,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         self.plot()
 
     def tensor_scaling_changed(self):
-        plot
+        self.plot(reset=False)
 
     def plot(self, reset=True):
         self._redraw_and_render(self.data_, reset=reset)
@@ -913,7 +946,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
 
         self.mesh_args = self.prep_esp(self.min, self.max, self.nics_plane, self.nics_scalar, title)
         mesh_args = self.mesh_args
-        self.ESP_mesh = self.plotter.add_mesh(**mesh_args)
+        self.ESP_mesh = self.plotter.add_mesh(reset_camera=reset, **mesh_args, )
 
 ##### Play/Pause
     def next_frame(self, dir=1):  # used for Animation

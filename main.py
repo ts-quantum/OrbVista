@@ -2313,10 +2313,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 fname = os.path.basename(name)
                 try:
                     new_data = MoleculeData.load_bdf(name)
-                    new_data.type = 'bdf'
                     new_data.is_gpaw = False
-                    new_data.name = fname
-                    new_data.energies = np.zeros(len(new_data.atom_points))
+                    if getattr(new_data, 'is_gpaw', None) is None: new_data.is_gpaw = False
                     
                     # Guard: 
                     if not new_data or new_data.name == "error":
