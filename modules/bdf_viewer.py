@@ -34,6 +34,11 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         self.plotter.set_background("#19135BED")
         self.plotter.add_axes()
         self.plotter.theme.font.color = "#888888"
+        iren_style = self.plotter.iren.get_interactor_style()
+        if iren_style is not None:
+            # Entfernt die Standard-Rechtsklick-Zuweisung (Dolly/Zoom) auf C++/VTK-Ebene!
+            iren_style.RemoveObservers("RightButtonPressEvent")
+            iren_style.RemoveObservers("RightButtonReleaseEvent")
         
         # 3. Embed the plotter into the container layout.
         # Missing layout for vtk_container in the Designer:
@@ -138,7 +143,6 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         self.animation_timer_0.setInterval(1)
 
 
-    """
     @staticmethod
     def _unpack_mesh(packed, scalar_name="Scalar"):
         if not packed:
@@ -147,42 +151,6 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         if "scalars" in packed:
             m.point_data[scalar_name] = packed["scalars"]
         return m
-
-    def _plot_bdf_overlay(self, frame_idx):
-        b_type = getattr(self.data_, 'bdf_type', 'nics')
-
-        # 1. NICS (bestehende Logik bleibt unverändert)
-        if b_type == 'nics':
-            # ... dein bestehender plot_nics_data / plot_tensor Block ...
-            return
-
-        surf_entry = self.data_.surfaces[frame_idx]
-
-        # 2. MO & SPIN (zwei Phasen: pos & neg, inkl. _orbital_index für Rechtsklick-Farbwechsel)
-        if b_type in {'mo', 'spin'}:
-            mesh_pos = self._unpack_mesh(surf_entry.get("pos"))
-            mesh_neg = self._unpack_mesh(surf_entry.get("neg"))
-
-            if mesh_pos is not None:
-                act_pos = self.plotter.add_mesh(mesh_pos, color=self.color_pos,
-                                                opacity=self.opacity, smooth_shading=True)
-                act_pos._orbital_index = 0
-            if mesh_neg is not None:
-                act_neg = self.plotter.add_mesh(mesh_neg, color=self.color_neg,
-                                                opacity=self.opacity, smooth_shading=True)
-                act_neg._orbital_index = 1
-
-        # 3. ESP & SPIN-M (Skalar-mapped Surface)
-        elif b_type in {'esp', 'spin-m'}:
-            esp_mesh = self._unpack_mesh(surf_entry, scalar_name="Scalar")
-            if esp_mesh is not None:
-                self.plotter.add_mesh(esp_mesh, scalars="Scalar", cmap=self.color,
-                                      clim=[self.min, self.max], opacity=self.opacity,
-                                      smooth_shading=True)
-
-    
-    """
-
 
     #  ----  General Procedures  -------
     def prep_esp(self,v_min,v_max,esp_mesh,act_scalars, scalar_title="ESP [a.u.]", remove = True):
@@ -540,20 +508,25 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             self.progressBar.setRange(0, length)
             self.progressBar.setValue(0)
 
-            # Scalabar
-            cb_pl = pv.Plotter(off_screen=True)
-            
-            cb_group = self.create_3d_colorbar_group(self.min, self.max , nics_type, self.color)
-            for mesh, base_name, kwargs in cb_group:
-                cb_pl.add_mesh(mesh, name=base_name, **kwargs)
-            try:
-                cb_pl.export_gltf(sb_name)
-                self.lineEdit.setText(f"✅ Scalebar written: {sb}")
-            except Exception as e:
-                self.lineEdit.setText(f"❌ Error writing Scalebar: {e}")
-            finally:
-                cb_pl.close()
-                cb_pl.deep_clean()
+            if self.data_.bdf_type in {'nics', 'esp', 'spin-m'}:
+                if self.data_.bdf_type == 'nics':
+                    mode = nics_type
+                else:
+                    mode = self.data_.bdf_type
+                # Scalabar
+                cb_pl = pv.Plotter(off_screen=True)
+                
+                cb_group = self.create_3d_colorbar_group(self.min, self.max , mode, self.color)
+                for mesh, base_name, kwargs in cb_group:
+                    cb_pl.add_mesh(mesh, name=base_name, **kwargs)
+                try:
+                    cb_pl.export_gltf(sb_name)
+                    self.lineEdit.setText(f"✅ Scalebar written: {sb}")
+                except Exception as e:
+                    self.lineEdit.setText(f"❌ Error writing Scalebar: {e}")
+                finally:
+                    cb_pl.close()
+                    cb_pl.deep_clean()
 
             # Trajectory Export
             pl = pv.Plotter(off_screen=True) # one plotter for all frames
@@ -873,80 +846,143 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         row = current.row()
         key = self.bdf_keys[row]
         self.data_ = self.bdf_dict[key]
+        self.id = 0
 
-        strings = []
-        for i in range(len(self.data_.atom_points)):
-            label = f"step: {i}"
-            strings.append(label)
+        with QtCore.QSignalBlocker(self.autoscale):
+            self.autoscale.setChecked(True)
+        self.c_min.clear()
+        self.c_max.clear()
 
-        # 
-        self.box_nics_grid.clear()
-        self.box_nics_grid.addItems([self.data_.grid_topology])
-        self.box_nics_grid.setCurrentText(self.data_.grid_topology)
-        self.nics_grid_changed(self.data_.grid_topology)
+        # 1. Block Signals of the ComboBoxes while populating (to prevent unnecessary plotting!)
+        b_type = getattr(self.data_, 'bdf_type', 'nics')
+        with QtCore.QSignalBlocker(self.box_nics_grid), QtCore.QSignalBlocker(self.box_nics_type):
+            self.box_nics_grid.clear()
+            self.box_nics_type.clear()
 
+            if b_type == 'nics':
+                grid_val = getattr(self.data_, 'grid_topology', '')
+                self.box_nics_grid.addItems([grid_val])
+                self.box_nics_grid.setCurrentText(grid_val)
+                self._populate_nics_type(grid_val)
+
+        # 2. Set the step_model with the correct number of steps based on the data
+        #    update the step_view to select the first step (index 0) and trigger the plot update.
+        strings = [f"step: {i}" for i in range(len(self.data_.atom_points))]
         self.step_model.setStringList(strings)
+        
         if strings:
             first_index = self.step_model.index(0, 0)
             selection_model = self.step_view.selectionModel()
+            # in case the first row was already selected, we force a re-selection to ensure the plot updates correctly.
+            was_row_zero = (selection_model.currentIndex().row() == 0)
             selection_model.select(first_index, QtCore.QItemSelectionModel.SelectionFlag.ClearAndSelect)
             selection_model.setCurrentIndex(first_index, QtCore.QItemSelectionModel.SelectionFlag.Current)
-        
+            if was_row_zero:
+                self.plot()
+
     def step_select(self, current, previous=None):
+        if not current.isValid():
+            return
         self.id = current.row()
         self.plot()
 
-    def nics_grid_changed(self, value):
+    def _populate_nics_type(self, value):
+        """populates box_nics_type without side effects."""
         self.box_nics_type.clear()
         if value in {'ellipsoid', 'plane', 'radial', 'iso'}:
             items = ['iso', 'zz']
         elif value == 'bq_zmat':
             items = ['ellipsoid', 'dumbbell']
         else:
-            items =['']
+            items = ['']
         self.box_nics_type.addItems(items)
         self.box_nics_type.setCurrentText(items[0])
 
+    def nics_grid_changed(self, value):
+        if not value:  # ignores empty intermediate states (.clear())
+            return
+        with QtCore.QSignalBlocker(self.box_nics_type):
+            self._populate_nics_type(value)
+        self.plot()
+
     def nics_type_changed(self, value):
+        if not value:  # ignores empty intermediate states (.clear())
+            return
         self.plot()
 
     def tensor_scaling_changed(self):
         self.plot(reset=False)
 
     def plot(self, reset=True):
+        self.orb_mesh = []
+        self.ESP_mesh = None
+
+        if self.data_.bdf_type == 'nics':
+            self.current_mode = 'nics'
+            surf = self.box_nics_grid.currentText()
+            mode = self.box_nics_type.currentText()
+
+            if surf != 'bq_zmat':
+                self.nics_mode = surf
+                self.nics_plane, self.nics_scalar, self.min, self.max, _ = plot_nics_data(self.data_.atom_types[self.id], self.data_.atom_points[self.id], 
+                            surf, mode, self.data_.tensor_list[self.id], self.data_.nics_iso[self.id])
+                title = f"NICS iso [ppm]" if mode == 'iso' else f"NICS {mode} [ppm]"
+                
+            elif surf == 'bq_zmat':
+                self.nics_mode = 'ellipsoid'
+                scale = self.tensor_scaling.value()
+                rep_type = mode
+                visual_obj, self.min, self.max = plot_tensor(self.data_.atom_types[self.id], self.data_.atom_points[self.id], 
+                                            self.data_.tensor_list[self.id], rep_type, scale)
+                meshes_to_combine = [mesh for mesh in visual_obj]
+                title = f"NICS Tensor [ppm]"
+                
+                self.nics_plane = meshes_to_combine[0].merge(meshes_to_combine[1:])
+                self.nics_scalar = "NICS_Tensor"
+
+            self.mesh_args = self.prep_esp(self.min, self.max, self.nics_plane, self.nics_scalar, title)
+            mesh_args = self.mesh_args
+            self.ESP_mesh = self.plotter.add_mesh(reset_camera=reset, **mesh_args, )
+
+        elif self.data_.bdf_type in {'esp', 'spin-m'}:
+
+            surf_entry = self.data_.surfaces[self.id]
+        
+            esp_mesh = self._unpack_mesh(surf_entry, scalar_name="Scalar")
+
+            if esp_mesh is not None:
+                total_esp = esp_mesh.point_data["Scalar"]
+                v_max = np.max(total_esp)
+                v_min = np.min(total_esp)
+                self.mesh_args = self.prep_esp(v_min, v_max, esp_mesh, "Scalar")
+                mesh_args = self.mesh_args
+                self.ESP_mesh = esp_mesh
+                self.current_mode = "esp"
+
+        elif self.data_.bdf_type in {'mo', 'spin'}:
+            
+            self.mesh_args={
+                "opacity":self.opacity, 
+                "pbr":True,            # activate PBR 
+                #"metallic":0.5,        # Metallic
+                "roughness":0.3,       # Gloss-factor
+                "smooth_shading":True
+            }
+            mesh_args = self.mesh_args
+
+            surf_entry = self.data_.surfaces[self.id]
+
+            mesh_pos = self._unpack_mesh(surf_entry.get("pos"))
+            mesh_neg = self._unpack_mesh(surf_entry.get("neg"))
+            
+            if mesh_pos is not None:
+                self.orb_mesh.append(mesh_pos)
+            if mesh_neg is not None:
+                self.orb_mesh.append(mesh_neg)
+                
+            self.current_mode = "orbital"
+
         self._redraw_and_render(self.data_, reset=reset)
-        
-        surf = self.box_nics_grid.currentText()
-        mode = self.box_nics_type.currentText()
-        
-        self.plotter.clear_actors()
-        # draw molecule structure
-        visual_objects = draw_mol(self.data_.atom_points[self.id], self.data_.atom_types[self.id], show_bq=False)
-        for mesh, args in visual_objects:
-                self.plotter.add_mesh(mesh, smooth_shading=True, **args)
-        
-        self.current_mode = 'nics'
-
-        if surf != 'bq_zmat':
-            self.nics_mode = surf
-            self.nics_plane, self.nics_scalar, self.min, self.max, _ = plot_nics_data(self.data_.atom_types[self.id], self.data_.atom_points[self.id], 
-                        surf, mode, self.data_.tensor_list[self.id], self.data_.nics_iso[self.id])
-            title = f"NICS iso [ppm]" if mode == 'iso' else f"NICS {mode} [ppm]"
-            
-        elif surf == 'bq_zmat':
-            self.nics_mode = 'ellipsoid'
-            scale = self.tensor_scaling.value()
-            visual_obj, self.min, self.max = plot_tensor(self.data_.atom_types[self.id], self.data_.atom_points[self.id], 
-                                        self.data_.tensor_list, self.rep_type, scale)
-            meshes_to_combine = [mesh for mesh in visual_obj]
-            title = f"NICS Tensor [ppm]"
-            
-            self.nics_plane = meshes_to_combine[0].merge(meshes_to_combine[1:])
-            self.nics_scalar = "NICS_Tensor"
-
-        self.mesh_args = self.prep_esp(self.min, self.max, self.nics_plane, self.nics_scalar, title)
-        mesh_args = self.mesh_args
-        self.ESP_mesh = self.plotter.add_mesh(reset_camera=reset, **mesh_args, )
 
 ##### Play/Pause
     def next_frame(self, dir=1):  # used for Animation
@@ -977,6 +1013,9 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             self.animation_timer_0.stop()
             self.is_playing_0 = False
         else:
+            if self.autoscale.isChecked():
+                with QtCore.QSignalBlocker(self.autoscale):
+                    self.autoscale.setChecked(False)
             self.animation_timer_0.start(50)
             self.is_playing_0 = True
     def next_animation_frame_0(self):
