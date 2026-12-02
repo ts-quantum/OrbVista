@@ -1,3 +1,5 @@
+from fileinput import filename
+
 from PySide6 import QtWidgets, QtCore
 from PySide6.QtWidgets import QFileDialog, QColorDialog, QMessageBox, QMenu, QWidgetAction, QLabel
 from PySide6.QtGui import QColor
@@ -34,6 +36,10 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         self.plotter.set_background("#19135BED")
         self.plotter.add_axes()
         self.plotter.theme.font.color = "#888888"
+        
+        self.plotter.enable_ssao(radius=0.5, bias=0.01) # soft shadows
+        self.plotter.enable_anti_aliasing('ssaa') # super sampling anti-aliasing
+
         iren_style = self.plotter.iren.get_interactor_style()
         if iren_style is not None:
             # Entfernt die Standard-Rechtsklick-Zuweisung (Dolly/Zoom) auf C++/VTK-Ebene!
@@ -128,7 +134,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         #
         self.tensor_scaling.valueChanged.connect(self.tensor_scaling_changed)
         #
-        self.autoscale.setChecked(False)
+        self.autoscale.setChecked(True)
         self.show_scalebar.setChecked(True)
         self.autoscale.toggled.connect(self.autoscale_toggled)
         self.c_min.editingFinished.connect(self.v_min_changed)
@@ -142,6 +148,15 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         self.animation_timer_0.timeout.connect(self.next_animation_frame_0)
         self.animation_timer_0.setInterval(1)
 
+        for btn in self.findChildren(QtWidgets.QPushButton):
+            btn.setAutoDefault(False)
+            btn.setDefault(False)
+            btn.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        if self.focusWidget() is not None:
+            self.focusWidget().clearFocus()
+        self.setFocus()
+
+        self.file_select(self.list_model.index(0, 0))
 
     @staticmethod
     def _unpack_mesh(packed, scalar_name="Scalar"):
@@ -160,20 +175,33 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         except:
             None
         if self.autoscale.isChecked() or self.c_min.text() == '' or self.c_max.text() == '':
+            #with QtCore.QSignalBlocker(self.c_min), QtCore.QSignalBlocker(self.c_max):
             self.c_min.setText(str(round(v_min, 4)))
             self.c_max.setText(str(round(v_max, 4)))
+            self.min = float(v_min)
+            self.max = float(v_max)
         else:
             v_min=float(self.c_min.text())
             v_max=float(self.c_max.text())
+            self.min = v_min
+            self.max = v_max
         mesh_args = {
             "mesh":esp_mesh,
             "scalars":act_scalars,
             "cmap":self.color, 
             "clim":[v_min, v_max], 
             "opacity":self.opacity,
-            "smooth_shading":True
+            "smooth_shading":True,
+            "pbr":True,            # activate Physically Based Rendering
+            "metallic":0.5,        # Metallic
+            "roughness":0.3,       # Gloss-factor (0.0=glossy, 1.0=matte)
+            "diffuse":0.8,          # Diffuse reflection factor
             }
         self.sargs["title"] = scalar_title
+        self.sargs["title_font_size"] = 12
+        self.sargs["label_font_size"] = 12
+        self.sargs["shadow"] = False
+        self.sargs["fmt"] = "%1.2e"
 
         if self.show_scalebar.isChecked():
             mesh_args["scalar_bar_args"] = self.sargs
@@ -493,9 +521,11 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         length = len(self.data_.atom_points)
         real_mask = np.array(self.data_.atom_types[0]) > 0
 
-        nics_grid = self.box_nics_grid.currentText()
-        nics_type = self.box_nics_type.currentText()
-        scale = self.tensor_scaling.value()
+        if self.data_.bdf_type == 'nics':
+            nics_grid = self.box_nics_grid.currentText()
+            nics_type = self.box_nics_type.currentText()
+            if nics_grid == 'bq_zmat':
+                scale = self.tensor_scaling.value()
 
         if mode == 'bld':
             script_base = f"{path_obj.stem}_import_and_animate.py"
@@ -507,16 +537,18 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             self.abort.setVisible(True)
             self.progressBar.setRange(0, length)
             self.progressBar.setValue(0)
-
+                                
             if self.data_.bdf_type in {'nics', 'esp', 'spin-m'}:
                 if self.data_.bdf_type == 'nics':
                     mode = nics_type
                 else:
                     mode = self.data_.bdf_type
+                v_min_final=self.min
+                v_max_final=self.max
                 # Scalabar
                 cb_pl = pv.Plotter(off_screen=True)
                 
-                cb_group = self.create_3d_colorbar_group(self.min, self.max , mode, self.color)
+                cb_group = self.create_3d_colorbar_group(v_min_final, v_max_final, mode, self.color)
                 for mesh, base_name, kwargs in cb_group:
                     cb_pl.add_mesh(mesh, name=base_name, **kwargs)
                 try:
@@ -550,65 +582,79 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                     
                     comb_mesh = self.draw_mol_bld(self.data_.atom_points[i][real_mask], self.data_.atom_types[i][real_mask], cpk_colors)
                     pl.add_mesh(comb_mesh, name=f"mol_{i:03d}", scalars="RGB", rgb=True, smooth_shading=True)
-                
-                    if nics_type in {'zz', 'iso'}:
-                        nics_surf, scalar_title, _, _, _ = plot_nics_data(self.data_.atom_types[i], self.data_.atom_points[i], 
-                                nics_grid, nics_type, self.data_.tensor_list[i], self.data_.nics_iso[i])
-                    elif nics_type in {'ellipsoid', 'dumbbell'}:
-                        rep_type = nics_type
-                        visual_obj, _, _ = plot_tensor(self.data_.atom_types[i], self.data_.atom_points[i], 
-                                                            self.data_.tensor_list[i], rep_type, scale)
-                        meshes_to_combine = [mesh for mesh in visual_obj]
-                        nics_surf = meshes_to_combine[0].merge(meshes_to_combine[1:])
-                        scalar_title="NICS_Tensor"
-                
-                    if nics_grid in ['plane', 'radial']:
-                
-                        # 1. Convert the StructuredGrid plane into a clean PolyData mesh
-                        poly_plane = nics_surf.extract_surface(algorithm='dataset_surface')
-                
-                        # 2. Compute the exact out-of-plane normal vector of your slice
-                        # This ensures we extrude perfectly perpendicular to the plane angle!
-                        # (Fallback to Z-axis if normals are not pre-calculated)
-                        if "Normals" not in poly_plane.point_data:
-                            poly_plane.compute_normals(inplace=True, cell_normals=False)
-                
-                        mean_normal = np.mean(poly_plane.point_data["Normals"], axis=0)
-                
-                        # 3. FIX: Extrude the flat sheet by a tiny fraction (0.005 Angstrom)
-                        # This creates an ultra-thin volumetric wafer with a true top and bottom face.
-                        # VTK cannot collapse this in the GLTF stream, forcing color tags on BOTH sides!
-                        export_surface = poly_plane.extrude(vector=mean_normal * 0.005, capping=True)
-                
-                    elif nics_grid in ['ellipsoid', 'iso', 'bq_zmat']:
-                        # Extract the volumetric surface mesh (RBF shell or Inertia Ellipsoid)
-                        # === THE DEFINITIVE OUTSIDE-OUT MESH FIX ===
-                        # 1. Create a deep memory copy to ensure the interactive live-GUI remains completely untouched
-                        export_surface = nics_surf.copy(deep=True)
-                
-                        # 2. Triangulate all faces and merge duplicate vertices to clean up topological noise in RAM
-                        # This converts the parametric grid into a flawless, unified triangular surface mesh
-                        export_surface = export_surface.triangulate()
-                        export_surface = export_surface.clean()
-                
-                        # 3. Compute high-precision geometric surface normals on both cell and point datasets
-                        export_surface.compute_normals(cell_normals=True, point_normals=True, inplace=True)
-                
-                        # 4. CRITICAL GRAPHICS TRICK: Invert the surface normal vectors by 180 degrees!
-                        # This forces the mathematical front faces to point OUTWARDS into space, ensuring that 
-                        # Blender correctly intercepts lighting rays on the outer shell rather than rendering it inside-out.
-                        #export_surface.flip_normals()
-                        export_surface.flip_faces(inplace=True)
-                
-                    mesh_args = {
-                        "mesh":export_surface,
-                        "scalars":scalar_title,
-                        "cmap":self.color, 
-                        "clim":[self.min, self.max], 
-                        "opacity":self.opacity,
-                        "smooth_shading":True
-                    }
-                    pl.add_mesh(name=f"surf_{i:03d}", **mesh_args)
+
+                    if self.data_.bdf_type == 'nics':
+                        if nics_type in {'zz', 'iso'}:
+                            nics_surf, scalar_title, _, _, _ = plot_nics_data(self.data_.atom_types[i], self.data_.atom_points[i], 
+                                    nics_grid, nics_type, self.data_.tensor_list[i], self.data_.nics_iso[i])
+                        elif nics_type in {'ellipsoid', 'dumbbell'}:
+                            rep_type = nics_type
+                            visual_obj, _, _ = plot_tensor(self.data_.atom_types[i], self.data_.atom_points[i], 
+                                                                self.data_.tensor_list[i], rep_type, scale)
+                            meshes_to_combine = [mesh for mesh in visual_obj]
+                            nics_surf = meshes_to_combine[0].merge(meshes_to_combine[1:])
+                            scalar_title="NICS_Tensor"
+                    
+                        if nics_grid in ['plane', 'radial']:
+                    
+                            # 1. Convert the StructuredGrid plane into a clean PolyData mesh
+                            poly_plane = nics_surf.extract_surface(algorithm='dataset_surface')
+                    
+                            # 2. Compute the exact out-of-plane normal vector of your slice
+                            # This ensures we extrude perfectly perpendicular to the plane angle!
+                            # (Fallback to Z-axis if normals are not pre-calculated)
+                            if "Normals" not in poly_plane.point_data:
+                                poly_plane.compute_normals(inplace=True, cell_normals=False)
+                    
+                            mean_normal = np.mean(poly_plane.point_data["Normals"], axis=0)
+                    
+                            # 3. FIX: Extrude the flat sheet by a tiny fraction (0.005 Angstrom)
+                            # This creates an ultra-thin volumetric wafer with a true top and bottom face.
+                            # VTK cannot collapse this in the GLTF stream, forcing color tags on BOTH sides!
+                            export_surface = poly_plane.extrude(vector=mean_normal * 0.005, capping=True)
+                    
+                        elif nics_grid in ['ellipsoid', 'iso', 'bq_zmat']:
+                            # Extract the volumetric surface mesh (RBF shell or Inertia Ellipsoid)
+                            # === THE DEFINITIVE OUTSIDE-OUT MESH FIX ===
+                            # 1. Create a deep memory copy to ensure the interactive live-GUI remains completely untouched
+                            export_surface = nics_surf.copy(deep=True)
+                    
+                            # 2. Triangulate all faces and merge duplicate vertices to clean up topological noise in RAM
+                            # This converts the parametric grid into a flawless, unified triangular surface mesh
+                            export_surface = export_surface.triangulate()
+                            export_surface = export_surface.clean()
+                    
+                            # 3. Compute high-precision geometric surface normals on both cell and point datasets
+                            export_surface.compute_normals(cell_normals=True, point_normals=True, inplace=True)
+                    
+                            # 4. CRITICAL GRAPHICS TRICK: Invert the surface normal vectors by 180 degrees!
+                            # This forces the mathematical front faces to point OUTWARDS into space, ensuring that 
+                            # Blender correctly intercepts lighting rays on the outer shell rather than rendering it inside-out.
+                            #export_surface.flip_normals()
+                            export_surface.flip_faces(inplace=True)
+                    
+                        mesh_args = {
+                            "mesh":export_surface,
+                            "scalars":scalar_title,
+                            "cmap":self.color, 
+                            "clim":[v_min_final, v_max_final], 
+                            "opacity":self.opacity,
+                            "smooth_shading":True
+                        }
+                        pl.add_mesh(name=f"surf_{i:03d}", **mesh_args)
+
+                    elif self.data_.bdf_type in {'esp', 'spin-m'}:
+                        esp_mesh = self._unpack_mesh(self.data_.surfaces[i], scalar_name="Scalar")
+                        pl.add_mesh(esp_mesh, name=f"esp_{i:03d}", scalars="Scalar",
+                            cmap=self.color, clim=[v_min_final, v_max_final], opacity=self.opacity)
+
+                    elif self.data_.bdf_type in {'mo', 'spin'}:
+                        surf_entry = self.data_.surfaces[i]
+                        m1 = self.unpack_mesh(surf_entry["pos"])
+                        m2 = self.unpack_mesh(surf_entry["neg"])
+                        pl.add_mesh(m1, name=f"orb_pos_{i:03d}", color=self.color_pos)
+                        pl.add_mesh(m2, name=f"orb_neg_{i:03d}", color=self.color_neg)
+                        pl.add_mesh(pv.PolyData([0.0, 0.0, 0.0]), name=f"esp{i:03d}")
 
                     # Update the progress bar value live
                     self.progressBar.setValue(i + 1)
@@ -625,7 +671,10 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 
                 # 5. SCRIPT GENERATION
                 try:
-                    self.generate_blender_script_esp_one(script_name)
+                    if self.data_.bdf_type in {'nics', 'esp', 'spin-m'}:
+                        self.generate_blender_script_esp_one(script_name)
+                    elif self.data_.bdf_type in {'mo', 'spin'}:
+                        self.generate_blender_script_one(script_name)
                     self.lineEdit.setText(f"Setup and Animate Blender-Script written: {script_name}")
                 except Exception as e:
                     self.lineEdit.setText(f"Error writing Setup Script: {e}")
@@ -654,11 +703,30 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             plotter = pv.Plotter(off_screen=True)
             # Call header function (writes the array declarations)
             try: 
-                self.header_esp(filename,obj_name, length, self.opacity)
-                self.export_pov_colorbar(filename, self.color, [self.min,self.max], nics_type)
+                if self.data_.bdf_type in {'nics', 'esp', 'spin-m'}:
+                    if self.data_.bdf_type == 'nics':
+                        execution_type = nics_type
+                    else:
+                        execution_type = self.data_.bdf_type
+                    cmap = self.color
+                    v_min_final=self.min
+                    v_max_final=self.max
+                if self.data_.bdf_type == "mo":
+                    self.header_mo(self.color_pos, self.color_neg, filename, obj_name, length, self.opacity)
+                elif self.data_.bdf_type == "esp":
+                    self.header_esp(filename, obj_name, length, self.opacity)
+                    self.export_pov_colorbar(filename, cmap, [v_min_final, v_max_final], execution_type)
+                elif self.data_.bdf_type == "spin":
+                    self.header_spin(self.color_pos, self.color_neg, filename, obj_name, length, self.opacity)
+                elif self.data_.bdf_type == "spin-m":
+                    self.header_spin_mapped(filename, obj_name, length, self.opacity)
+                    self.export_pov_colorbar(filename, cmap, [v_min_final, v_max_final], execution_type)
+                elif self.data_.bdf_type == "nics":
+                    self.header_esp(filename,obj_name, length, self.opacity)
+                    self.export_pov_colorbar(filename, self.color, [v_min_final, v_max_final], nics_type)
                 self.header_mol(filename) # export atom and bond section
-                
-                # Loop over all frames and update the UI interactively
+
+                    # Loop over all frames and update the UI interactively
                 for i in range(length):
                     # === THE SYNCHRONOUS SAFTEY NET ===
                     # If the user clicked the abort button, processEvents() caught it,
@@ -673,34 +741,47 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                         self.lineEdit.setText(f"⚠️ POVRay Export aborted. ℹ️ Unfinished animation file safely deleted: {filename}")
                         return  # Clean exit
 
-                    if nics_type in {'zz', 'iso'}:
-                        nics_surf, scalar_title, _, _, _ = plot_nics_data(self.data_.atom_types[i], self.data_.atom_points[i], 
-                                    nics_grid, nics_type, self.data_.tensor_list[i], self.data_.nics_iso[i])
-                    elif nics_type in {'ellipsoid', 'dumbbell'}:
-                        rep_type = nics_type
-                        visual_obj, _, _ = plot_tensor(self.data_.atom_types[i], self.data_.atom_points[i], 
-                                                            self.data_.tensor_list[i], rep_type, scale)
-                        meshes_to_combine = [mesh for mesh in visual_obj]
-                        nics_surf = meshes_to_combine[0].merge(meshes_to_combine[1:])
-                        scalar_title="NICS_Tensor"
-                    
-                    mesh_args = {
-                        "mesh":nics_surf,
-                        "scalars":scalar_title,
-                        "cmap":self.color, 
-                        "clim":[self.min, self.max], 
-                        "opacity":self.opacity,
-                        "smooth_shading":True
-                        }
-                    
                     plotter.clear_actors()
-                    nics_mesh = plotter.add_mesh(**mesh_args)
-                    
                     self.export_pov_mol(self.data_.atom_points[i][real_mask], self.data_.atom_types[i][real_mask], cpk_colors=cpk_colors,
-                                filename=filename, idx=i)
-                    self.export_pov_esp(nics_mesh, filename=filename,object_name=obj_name, 
-                                cmap_name=self.color, clim=[self.min,self.max],idx=i) 
+                                        filename=filename, idx=i)
                     
+                    if self.data_.bdf_type in {'nics', 'esp', 'spin-m'}:
+
+                        if self.data_.bdf_type == 'nics':
+                            if nics_type in {'zz', 'iso'}:
+                                nics_surf, scalar_title, _, _, _ = plot_nics_data(self.data_.atom_types[i], self.data_.atom_points[i], 
+                                            nics_grid, nics_type, self.data_.tensor_list[i], self.data_.nics_iso[i])
+                            elif nics_type in {'ellipsoid', 'dumbbell'}:
+                                rep_type = nics_type
+                                visual_obj, _, _ = plot_tensor(self.data_.atom_types[i], self.data_.atom_points[i], 
+                                                                    self.data_.tensor_list[i], rep_type, scale)
+                                meshes_to_combine = [mesh for mesh in visual_obj]
+                                nics_surf = meshes_to_combine[0].merge(meshes_to_combine[1:])
+                                scalar_title="NICS_Tensor"
+                            mesh_args = {
+                                "mesh":nics_surf,
+                                "scalars":scalar_title,
+                                "cmap":self.color, 
+                                "clim":[v_min_final, v_max_final], 
+                                "opacity":self.opacity,
+                                "smooth_shading":True
+                                }
+                            nics_mesh = plotter.add_mesh(**mesh_args)
+                            self.export_pov_esp(nics_mesh, filename=filename,object_name=obj_name, 
+                                                                    cmap_name=self.color, clim=[v_min_final,v_max_final],idx=i)
+                        elif self.data_.bdf_type in {'esp', 'spin-m'}:
+                            esp_mesh = self._unpack_mesh(self.data_.surfaces[i], scalar_name="Scalar")
+                            esp_actor = plotter.add_mesh(esp_mesh, scalars="Scalar", cmap=self.color,
+                                                        clim=[v_min_final, v_max_final], opacity=self.opacity, smooth_shading=True)
+                            self.export_pov_esp(esp_actor, filename=filename, object_name=obj_name,
+                                                cmap_name=self.color, clim=[v_min_final, v_max_final], idx=i)
+
+                    elif self.data_.bdf_type in {"mo", "spin"}:
+                        surf_entry = self.data_.surfaces[i]
+                        mesh1 = self._unpack_mesh(surf_entry.get("pos"))
+                        mesh2 = self._unpack_mesh(surf_entry.get("neg"))
+                        self.export_pov_mo(mesh1, mesh2, filename=filename, object_name=obj_name, idx=i)
+                            
                     # Update the progress bar value live
                     self.progressBar.setValue(i + 1)
                     self.progressBar.setFormat(f"Writing POV-Ray Frame {i+1} of {length}...")
@@ -793,16 +874,6 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                     self._redraw_and_render(self.data_)
                     return  # Clean exit
 
-                # draw molecules
-                #visual_objects = draw_mol(
-                #    self.data_.atom_points[i], 
-                #    self.data_.atom_types[i], 
-                #)
-
-                #for mesh, args in visual_objects:
-                    # IMPORTANT reset_camera=False, to keep camera focus steady
-                #    plotter.add_mesh(mesh, reset_camera=False, smooth_shading=True, **args)
-                
                 self.id = i
                 self.plot(reset=False)
 
@@ -964,7 +1035,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             self.mesh_args={
                 "opacity":self.opacity, 
                 "pbr":True,            # activate PBR 
-                #"metallic":0.5,        # Metallic
+                "metallic":0.5,        # Metallic
                 "roughness":0.3,       # Gloss-factor
                 "smooth_shading":True
             }
@@ -1075,6 +1146,9 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             # 4. Freshly mount the scalar bar ONLY if the checkbox is actively checked
             if self.show_scalebar.isChecked():
                 self.plotter.add_scalar_bar(mapper=self.ESP_mesh.mapper, **self.sargs)
+                # set the color of the scalar bar title and labels to a neutral gray for better visibility
+                self.plotter.scalar_bar.GetTitleTextProperty().SetColor(0.5, 0.5, 0.5)
+                self.plotter.scalar_bar.GetLabelTextProperty().SetColor(0.5, 0.5, 0.5)
 
         if 'saved_cpos' in locals() and saved_cpos is not None:
             try: 
@@ -1088,6 +1162,30 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         plotter.render()
 
 ##### POV Export
+    def header_mo(self, rgb_pos,rgb_neg,o_file, obj_name, length,trans):
+        with open(o_file, 'w') as f:
+            f.write(f"""\
+// ---- created with OrbVista by Dr. Tobias Schulz
+// ---- MO Cube Object Object: #include "{o_file}" in povray
+// ---- use "object{{{obj_name}[i]}}" in code
+//declare molecule object array
+#declare {obj_name} = array[{length+1}];
+// ---- declare Variables
+//
+// ---- Orbital Mesh Section
+// transparency and color
+#declare trans = {trans}; 
+#declare color_pos = rgb <{rgb_pos[0]:.3f}, {rgb_pos[1]:.3f}, {rgb_pos[2]:.3f}>;
+#declare color_neg = rgb <{rgb_neg[0]:.3f}, {rgb_neg[1]:.3f}, {rgb_neg[2]:.3f}>;
+// 1. defined presets for orbital finishes
+#declare Fin_Std      = finish {{ phong 0.3 ambient 0.2 diffuse 0.6 }}
+#declare Fin_Glassy   = finish {{ phong 0.9 specular 0.8 reflection 0.1 roughness 0.001 }}
+#declare Fin_Metallic = finish {{ phong 0.5 metallic 0.7 brilliance 2.0 diffuse 0.3 }}
+#declare Fin_Matte    = finish {{ phong 0.0 ambient 0.1 diffuse 0.8 }}
+// 2. select active orbital finish
+#declare OrbFinish = Fin_Glassy; 
+        """)
+
     def header_esp(self, o_file,obj_name, length,trans):
         with open(o_file, 'w') as f:
             f.write(f"""\
@@ -1101,6 +1199,74 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
 //
 //ESP Mesh Section Transparency
 #declare trans = {trans}; 
+        """)
+
+    def header_spin(self, rgb_pos,rgb_neg,filename, object_name, length,trans):
+        with open(filename, 'w') as f:
+            f.write(f"""\
+// ---- created with OrbVista by Dr. Tobias Schulz
+// Spin Density Object Object: #include "{filename}" into povray
+//use "object{{{object_name}}}" in code
+//declare molecule object array
+#declare {object_name} = array[{length+1}];
+// ---- declare Variables
+//
+//declare Variables
+#declare trans = {trans}; //Mesh Transparency
+#declare color_pos = rgb <{rgb_pos[0]:.3f}, {rgb_pos[1]:.3f}, {rgb_pos[2]:.3f}>;
+#declare color_neg = rgb <{rgb_neg[0]:.3f}, {rgb_neg[1]:.3f}, {rgb_neg[2]:.3f}>;
+// Pre-defined Finishes
+// 1. Die Presets definieren (mit umschließenden finish-Klammern)
+#declare Fin_Std      = finish {{ phong 0.3 ambient 0.2 diffuse 0.6 }}
+#declare Fin_Glassy   = finish {{ phong 0.9 specular 0.8 reflection 0.1 roughness 0.001 }}
+#declare Fin_Metallic = finish {{ phong 0.5 metallic 0.7 brilliance 2.0 diffuse 0.3 }}
+#declare Fin_Matte    = finish {{ phong 0.0 ambient 0.1 diffuse 0.8 }}
+// 2. Die Auswahl treffen (das macht dein Python-Export)
+#declare OrbFinish = Fin_Glassy; 
+//
+        """) 
+
+    def header_spin_mapped(self, filename, object_name, length, trans=0.66):
+        with open(filename, 'w') as f:
+            f.write(f"""\
+// ---- created with OrbVista by Dr. Tobias Schulz
+// Mapped Spin Density Object: #include "{filename}" into povray
+// use "object{{{object_name}}}" in code
+// Scalar_Bar is also available as "Colorbar"
+//declare molecule object array
+#declare {object_name} = array[{length+1}];
+//---- declare Variables
+//
+#declare trans = {trans}; //Mesh Transparency
+//
+        """)
+
+    def header_mol(self, o_file):
+        with open(o_file, 'a') as f:
+            f.write(f"""\
+//
+// ---- Atom and Bond Section
+//transparency
+#declare trans_bd = 0;
+#declare trans_atom = 0;
+//atom radius
+#declare atom_rad_h = 0.24;
+#declare atom_rad_2 = 0.35;
+#declare atom_rad_3 = 0.42;
+#declare atom_rad_def = 0.5;
+#declare bond_rad = 0.08;
+// predefined finishes:
+#declare Fin_Glassy   = finish {{ phong 0.9 specular 0.8 reflection 0.1 roughness 0.001 }}
+#declare Fin_Metallic = finish {{ phong 0.5 metallic 0.7 brilliance 2.0 diffuse 0.3 }}
+#declare Fin_Matte    = finish {{ phong 0.0 ambient 0.1 diffuse 0.8 }}
+// Define Bond Finishes
+#declare Fin_Bd_Std = finish {{ phong 0.2 ambient 0.2 }}
+// Select bond Finish
+#declare BdFinish = Fin_Bd_Std;
+// Definde Atom finishes
+#declare Fin_Atom_Std = finish {{ phong 0.6 specular 0.4 ambient 0.2 }}
+// select Atom Finish
+#declare AtomFinish = Fin_Atom_Std;
         """)
 
     def export_pov_colorbar(self, filename, cmap_name, clim, type, height=2.0, radius=0.08):
@@ -1146,35 +1312,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             f.write(f"  object {{ {label_max} translate <{text_offset_x}, {height - 0.2}, 0> }}\n")
             f.write(f"  object {{ {label_legend} translate <0, {height + 0.4}, 0> }}\n")
             f.write("}\n")
-
-    def header_mol(self, o_file):
-        with open(o_file, 'a') as f:
-            f.write(f"""\
-//
-// ---- Atom and Bond Section
-//transparency
-#declare trans_bd = 0;
-#declare trans_atom = 0;
-//atom radius
-#declare atom_rad_h = 0.24;
-#declare atom_rad_2 = 0.35;
-#declare atom_rad_3 = 0.42;
-#declare atom_rad_def = 0.5;
-#declare bond_rad = 0.08;
-// predefined finishes:
-#declare Fin_Glassy   = finish {{ phong 0.9 specular 0.8 reflection 0.1 roughness 0.001 }}
-#declare Fin_Metallic = finish {{ phong 0.5 metallic 0.7 brilliance 2.0 diffuse 0.3 }}
-#declare Fin_Matte    = finish {{ phong 0.0 ambient 0.1 diffuse 0.8 }}
-// Define Bond Finishes
-#declare Fin_Bd_Std = finish {{ phong 0.2 ambient 0.2 }}
-// Select bond Finish
-#declare BdFinish = Fin_Bd_Std;
-// Definde Atom finishes
-#declare Fin_Atom_Std = finish {{ phong 0.6 specular 0.4 ambient 0.2 }}
-// select Atom Finish
-#declare AtomFinish = Fin_Atom_Std;
-        """)
-
+ 
     def export_pov_esp(self, mesh,filename="test.inc", object_name="name", 
                     cmap_name="bwr", clim=[-0.02,0.02], idx=0):
         # 1. prepare Mesh Object
@@ -1318,6 +1456,109 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                         f.write("    finish { BdFinish }\n")
                         f.write("  }\n")
             f.write("}\n")
+
+    def export_pov_mo(self, mesh1, mesh2, filename="test.inc", object_name="name", idx=0):
+        #MeshObject
+        # prepare 1. Mesh
+        if mesh1.n_points > 0 and mesh1.n_cells > 0:
+            mesh1 = mesh1.extract_surface(algorithm='dataset_surface').triangulate().compute_normals(cell_normals=False, point_normals=True)
+            normals = mesh1.point_data["Normals"]
+            verts = mesh1.points
+            faces = mesh1.faces.reshape(-1, 4)[:, 1:]
+
+            with open(filename, 'a') as f:
+                f.write(f"#declare MeshObject_1_{idx} = mesh2 {{\n")
+            
+                # --- A. Vertex-Vector (coordinates) 
+                f.write("  vertex_vectors {\n")
+                f.write(f"    {len(verts)},\n")
+                for v in verts:
+                    f.write(f"    <{v[0]:.6f}, {v[1]:.6f}, {v[2]:.6f}>,\n")
+                f.write("  }\n")
+
+                # --- B. Normal Vectors ---
+                f.write("  normal_vectors {\n")
+                f.write(f"    {len(normals)},\n")
+                for n in normals:
+                    f.write(f"    <{n[0]:.6f}, {n[1]:.6f}, {n[2]:.6f}>,\n")
+                f.write("  }\n")
+
+                # --- C. Point Indices (Geometry) ---
+                f.write("  face_indices {\n")
+                f.write(f"    {len(faces)},\n")
+                for face in faces:
+                    f.write(f"    <{face[0]}, {face[1]}, {face[2]}>,\n")
+                f.write("  }\n")
+
+                # --- D. Normal Indices (Smooting) ---
+                f.write("  normal_indices {\n")
+                f.write(f"    {len(faces)},\n")
+                for face in faces:
+                    f.write(f"    <{face[0]}, {face[1]}, {face[2]}>,\n")
+                f.write("  }\n")
+            
+                f.write("}\n")
+        else:
+        # in case of an empty mesh 
+            with open(filename, 'a') as f:
+                f.write(f"#declare MeshObject_1_{idx} = union {{ }}\n")
+
+        # prepare 2. Mesh 
+        if mesh2.n_points > 0 and mesh2.n_cells > 0:
+            mesh2 = mesh2.extract_surface(algorithm='dataset_surface').triangulate().compute_normals(cell_normals=False, point_normals=True)
+            normals = mesh2.point_data["Normals"]
+            verts = mesh2.points
+            faces = mesh2.faces.reshape(-1, 4)[:, 1:]
+
+            with open(filename, 'a') as f:
+                f.write(f"#declare MeshObject_2_{idx} = mesh2 {{\n")
+                
+                # --- A. Vertex-Vectors (coordinates)
+                f.write("  vertex_vectors {\n")
+                f.write(f"    {len(verts)},\n")
+                for v in verts:
+                    f.write(f"    <{v[0]:.6f}, {v[1]:.6f}, {v[2]:.6f}>,\n")
+                f.write("  }\n")
+
+                # --- B. Normal-Vectors ---
+                f.write("  normal_vectors {\n")
+                f.write(f"    {len(normals)},\n")
+                for n in normals:
+                    f.write(f"    <{n[0]:.6f}, {n[1]:.6f}, {n[2]:.6f}>,\n")
+                f.write("  }\n")
+
+                # --- C. Point-Indices (Geometry) ---
+                f.write("  face_indices {\n")
+                f.write(f"    {len(faces)},\n")
+                for face in faces:
+                    f.write(f"    <{face[0]}, {face[1]}, {face[2]}>,\n")
+                f.write("  }\n")
+
+                # --- D. Normal-Indices (Smoothing) ---
+                f.write("  normal_indices {\n")
+                f.write(f"    {len(faces)},\n")
+                for face in faces:
+                    f.write(f"    <{face[0]}, {face[1]}, {face[2]}>,\n")
+                f.write("  }\n")
+                
+                f.write("}\n")
+        else:
+            # in case of an empty mesh
+            with open(filename, 'a') as f:
+                f.write(f"#declare MeshObject_2_{idx} = union {{ }}\n")
+    
+        # combine all objects
+        with open(filename, 'a') as f:
+            f.write(f"""\
+// Combine Atoms, Bonds and Mesh 
+#declare {object_name}[{idx}] = union {{
+    object {{AtomsGroup_{idx}}}
+    object {{BondsGroup_{idx}}}
+    object {{ MeshObject_1_{idx} texture {{ pigment {{ color color_pos filter trans }} finish {{OrbFinish}} }} }}
+    object {{ MeshObject_2_{idx} texture {{ pigment {{ color color_neg filter trans }} finish {{OrbFinish}} }} }}
+}}
+// End of Section {idx}
+        """)
 
 ##### Blender Export
     def create_3d_colorbar_group(self, v_min, v_max, mode, cmap_name, height=1.5, width=0.15):
@@ -1514,6 +1755,99 @@ for area in bpy.context.screen.areas:
             if space.type == 'VIEW_3D': space.shading.color_type = 'OBJECT'
 
 print(f"Hybrid ESP Setup complete. Alpha and Emission applied to {{len(all_objs)//4}} frames.")
+"""
+        with open(script_path, "w") as f:
+            f.write(blender_script)
+
+    def generate_blender_script_one(self, script_path):
+        blender_script = f"""# created with OrbVista by Dr. Tobias Schulz
+# ==============================================================================
+# USER GUIDE for BatchMol Blender Animation (One File Mode)
+# ==============================================================================
+# (A) Run this Script within Blender
+#
+# 1. GLOBAL VISUAL CONTROL: 
+#    This script links all imported meshes to "MASTER" materials in your template.
+#    Edit these materials in the 'Material Properties' tab to update ALL frames:
+#    - 'MASTER_Molecule'  -> Controls atoms and bonds (mol_***)
+#    - 'MASTER_Orb_Pos'   -> Controls positive lobes (orb_pos_***, spin_pos_***)
+#    - 'MASTER_Orb_Neg'   -> Controls negative lobes (orb_neg_***, spin_neg_***)
+#
+# 2. RETAINING COLORS (CPK):
+#    'MASTER_Molecule' uses 'Vertex Colors' (Color Attributes).
+#    In the Shader Editor, ensure a 'Color Attribute' node is connected to the 
+#    'Base Color' and 'Emission Color' of the Principled BSDF.
+#
+# 3. POSITIONING:
+#    Select the 'TRAJECTORY_CONTROL' (Empty) to move, rotate, or scale the 
+#    entire animation sequence simultaneously over your scene.
+# ==============================================================================
+
+import bpy, re, os
+
+# --- Helper: Natural Sort (mesh_2 comes before mesh_10) ---
+def natural_key(text):
+    return [int(c) if c.isdigit() else c.lower() for c in re.split('(\\\\d+)', text)]
+
+# 1. Controller Setup
+if "TRAJECTORY_CONTROL" not in bpy.data.objects:
+    cntrl = bpy.data.objects.new("TRAJECTORY_CONTROL", None)
+    bpy.context.collection.objects.link(cntrl)
+else:
+    cntrl = bpy.data.objects["TRAJECTORY_CONTROL"]
+
+# 2. Discovery and FORCE SORT
+container = bpy.data.objects.get("Renderer Node")
+if not container:
+    all_objs = [o for o in bpy.data.objects if o.type == 'MESH' and "MASTER" not in o.name]
+else:
+    all_objs = [child for child in container.children if child.type == 'MESH']
+
+# force correct order
+all_objs.sort(key=lambda o: natural_key(o.name))
+
+# 3. Processing Slots
+slots_per_frame = 4
+for i, obj in enumerate(all_objs):
+    frame_idx = (i // slots_per_frame) + 1
+    slot_idx = i % slots_per_frame 
+    
+    obj.parent = cntrl
+    
+    # Material Assignment
+    m_names = ["MASTER_Molecule", "MASTER_Orb_Pos", "MASTER_Orb_Neg", "MASTER_Surface"]
+    mat = bpy.data.materials.get(m_names[slot_idx])
+    if mat:
+        obj.data.materials.clear()
+        obj.data.materials.append(mat)
+        obj.color = mat.diffuse_color
+
+    # Animation
+    is_dummy = len(obj.data.polygons) == 0
+    obj.scale = (0, 0, 0)
+    obj.keyframe_insert(data_path="scale", frame=frame_idx - 1)
+    obj.scale = (1, 1, 1) if not is_dummy else (0, 0, 0)
+    obj.keyframe_insert(data_path="scale", frame=frame_idx)
+    obj.scale = (0, 0, 0)
+    obj.keyframe_insert(data_path="scale", frame=frame_idx + 1)
+
+    # --- Constant Interpolation Fix ---
+    if obj.animation_data and obj.animation_data.action:
+        act = obj.animation_data.action
+        if hasattr(act, "fcurves"):
+            for fc in act.fcurves:
+                for kp in fc.keyframe_points:
+                    kp.interpolation = 'CONSTANT'
+
+# 4. Viewport Fix
+for area in bpy.context.screen.areas:
+    if area.type == 'VIEW_3D':
+        for space in area.spaces:
+            if space.type == 'VIEW_3D': space.shading.color_type = 'OBJECT'
+
+bpy.context.scene.frame_end = len(all_objs) // slots_per_frame
+bpy.context.scene.frame_set(1)
+print(f"Sorted {{len(all_objs)}} objects. Timeline ready.")
 """
         with open(script_path, "w") as f:
             f.write(blender_script)
