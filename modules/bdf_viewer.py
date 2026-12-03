@@ -1,8 +1,7 @@
 from fileinput import filename
 
-from PySide6 import QtWidgets, QtCore
-from PySide6.QtWidgets import QFileDialog, QColorDialog, QMessageBox, QMenu, QWidgetAction, QLabel
-from PySide6.QtGui import QColor
+from PySide6 import QtWidgets, QtCore, QtGui
+from PySide6.QtWidgets import QFileDialog, QColorDialog, QMessageBox, QMenu
 from pyvistaqt import QtInteractor 
 from PySide6.QtCore import (QStringListModel, Qt, QEvent,
                              QCoreApplication, QPointF)
@@ -34,11 +33,12 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         # 2. Create PyVista Plotter 
         self.plotter = QtInteractor(self.plot_widget) 
         self.plotter.set_background("#19135BED")
-        self.plotter.add_axes()
         self.plotter.theme.font.color = "#888888"
+        self.plotter.add_axes()
         
         self.plotter.enable_ssao(radius=0.5, bias=0.01) # soft shadows
         self.plotter.enable_anti_aliasing('ssaa') # super sampling anti-aliasing
+        #self.plotter.enable_lightkit()
 
         iren_style = self.plotter.iren.get_interactor_style()
         if iren_style is not None:
@@ -94,6 +94,16 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         self.opacity = 0.5
         self.spin_opacity.setValue(self.opacity*100)
         self.spin_opacity.valueChanged.connect(self.opacity_changed)
+        # Metallic and Roughness
+        self.metallic = 0.1
+        self.spin_metallic.setValue(self.metallic)
+        self.spin_metallic.valueChanged.connect(self.metallic_changed)
+        self.roughness = 0.1
+        self.spin_roughness.setValue(self.roughness)
+        self.spin_roughness.valueChanged.connect(self.roughness_changed)
+        # Video Quality
+        self.spin_fps.setValue(20)
+        self.spin_quality.setValue(10)
         ######
         self.progressBar.setTextVisible(True)
         self.progressBar.setAlignment(Qt.AlignCenter)
@@ -137,8 +147,10 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         self.autoscale.setChecked(True)
         self.show_scalebar.setChecked(True)
         self.autoscale.toggled.connect(self.autoscale_toggled)
-        self.c_min.editingFinished.connect(self.v_min_changed)
-        self.c_max.editingFinished.connect(self.v_max_changed)
+        self.show_axes.setChecked(True)
+        self.show_axes.toggled.connect(self.axes_toggled)
+        self.c_min.editingFinished.connect(self.clim_changed)
+        self.c_max.editingFinished.connect(self.clim_changed)
         self.c_min.setText("")
         self.c_max.setText("")
 
@@ -156,7 +168,18 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             self.focusWidget().clearFocus()
         self.setFocus()
 
+        self.cmap_box.setVisible(False)
+        self.nics_box.setVisible(False)
+
         self.file_select(self.list_model.index(0, 0))
+
+    """
+    - save esp mesh in main.py (for replotting, only if grid is unchanged)
+    - implement safeguard for v_min > v_max and v_min == v_max in BatchMol + CLI prompt
+    - implement bdf-only 
+    - improve CLI prompts (e.g. if bdf input - no grid, iso level etc. needed; cmap default)
+    - check CFOUR 
+    """
 
     @staticmethod
     def _unpack_mesh(packed, scalar_name="Scalar"):
@@ -192,10 +215,10 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             "clim":[v_min, v_max], 
             "opacity":self.opacity,
             "smooth_shading":True,
+            "split_sharp_edges":True,
             "pbr":True,            # activate Physically Based Rendering
-            "metallic":0.5,        # Metallic
-            "roughness":0.3,       # Gloss-factor (0.0=glossy, 1.0=matte)
-            "diffuse":0.8,          # Diffuse reflection factor
+            "metallic":self.metallic,        # Metallic
+            "roughness":self.roughness,       # Gloss-factor (0.0=glossy, 1.0=matte)
             }
         self.sargs["title"] = scalar_title
         self.sargs["title_font_size"] = 12
@@ -225,7 +248,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             mapper.lookup_table = lut
             # update scale_bar
             for title, actor in self.plotter.scalar_bars.items():
-                # Der Actor speichert den Text intern
+                # actor is a vtkScalarBarActor
                 verifizierter_titel = actor.GetTitle() 
             self.sargs["title"]=verifizierter_titel
             self.plotter.add_scalar_bar(mapper=self.ESP_mesh.mapper, **self.sargs)
@@ -234,23 +257,63 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
     def opacity_changed(self, value): # opacity 
         self.opacity = value / 100
         self.mesh_args['opacity'] = self.opacity
-        #self._redraw_and_render(self.data_, reset=False)
+        for actor in self.plotter.renderer.actors.values():
+            # only change opacity for surface meshes, not for atoms or other objects
+            # '_is_surface' is a custom attribute we set when adding the mesh in _redraw_and_render()
+            if getattr(actor, '_is_surface', False) and hasattr(actor, 'prop'):
+                actor.prop.opacity = self.opacity
+        self.plotter.render()
+
+    def metallic_changed(self, value): # metallic
+        self.metallic = value 
+        self.mesh_args['metallic'] = self.metallic
+        for actor in self.plotter.renderer.actors.values():
+            if getattr(actor, '_is_surface', False) and hasattr(actor, 'prop'):
+                actor.prop.metallic = self.metallic
+        self.plotter.render()
+
+    def roughness_changed(self, value): # roughness
+        self.roughness = value 
+        self.mesh_args['roughness'] = self.roughness
+        for actor in self.plotter.renderer.actors.values():
+            if getattr(actor, '_is_surface', False) and hasattr(actor, 'prop'):
+                actor.prop.roughness = self.roughness
+        self.plotter.render()
 
     def autoscale_toggled(self, is_checked):
         self.c_min.setReadOnly(is_checked)
         self.c_max.setReadOnly(is_checked)
 
-    def v_min_changed(self):
-        v_min=float(self.c_min.text())
-        v_max=float(self.c_max.text())
-        self.mesh_args['clim'] = [v_min, v_max]
-        #self._redraw_and_render(self.data_, reset=False)
+    def clim_changed(self):
+        try:
+            v_min = float(self.c_min.text())
+            v_max = float(self.c_max.text())
+        except ValueError:
+            return # protect against invalid input
 
-    def v_max_changed(self):
-        v_min=float(self.c_min.text())
-        v_max=float(self.c_max.text())
-        self.mesh_args['clim'] = [v_min, v_max]
-        #self._redraw_and_render(self.data_, reset=False)
+        if v_min > v_max:
+            v_min, v_max = v_max, v_min
+            with QtCore.QSignalBlocker(self.c_min), QtCore.QSignalBlocker(self.c_max):
+                self.c_min.setText(str(round(v_min, 4)))
+                self.c_max.setText(str(round(v_max, 4)))
+        elif v_min == v_max:
+            v_max = v_min + 1e-4
+            with QtCore.QSignalBlocker(self.c_max):
+                self.c_max.setText(str(round(v_max, 4)))
+
+        self.min, self.max = v_min, v_max
+        self.mesh_args['clim'] = [self.min, self.max]
+
+        for actor in self.plotter.renderer.actors.values():
+            if getattr(actor, '_is_surface', False) and hasattr(actor, 'mapper') and actor.mapper is not None:
+                actor.mapper.scalar_range = (self.min, self.max)
+        # synchronize the scalar bar range if it exists
+        if hasattr(self.plotter, 'scalar_bars') and self.plotter.scalar_bars:
+            for bar in self.plotter.scalar_bars.values():
+                if bar.GetLookupTable() is not None:
+                    bar.GetLookupTable().SetRange(self.min, self.max)
+
+        self.plotter.render()
 
     # turn scalar_bar on/off
     def scalar_bar(self,state):  
@@ -260,10 +323,20 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 self.plotter.remove_scalar_bar()
             else:
                 self.plotter.add_scalar_bar(mapper=self.ESP_mesh.mapper, **self.sargs)
+                self.plotter.scalar_bar.GetTitleTextProperty().SetColor(0.5, 0.5, 0.5)
+                self.plotter.scalar_bar.GetLabelTextProperty().SetColor(0.5, 0.5, 0.5)
             self.plotter.render()
         except:
             None
-    
+
+    # turn axes on/off
+    def axes_toggled(self, is_checked):
+        if is_checked:
+            self.plotter.add_axes()
+        else:
+            self.plotter.hide_axes()
+        self.plotter.render()
+
 # change color by right click
     def _on_right_click(self, interactor=None, event=None):
         # 1. Disable VTK's native right-click dolly/zoom behavior immediately
@@ -280,8 +353,14 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         # Extract 2D display click positions from the window interactor
         click_pos = self.plotter.iren.get_event_position()
         # Execute standard VTK raycast picking at display coordinates
-        self.plotter.picker.PickProp(click_pos[0], click_pos[1], self.plotter.renderer)
-        picked_actor = self.plotter.picker.GetActor()
+        #self.plotter.picker.PickProp(click_pos[0], click_pos[1], self.plotter.renderer)
+        #picked_actor = self.plotter.picker.GetActor()
+        cell_picker = vtk.vtkCellPicker()
+        cell_picker.SetTolerance(0.01)
+        cell_picker.Pick(click_pos[0], click_pos[1], 0.0, self.plotter.renderer)
+        picked_actor = cell_picker.GetActor()
+        #print("DEBUG click:", click_pos, "picked:", picked_actor, "orb_idx:", getattr(picked_actor, "_orbital_index", "MISSING"))
+
         world_pos = np.array(self.plotter.picker.GetPickPosition())[:3]   
         # --- 3D World Coordinate Compensation (Raycasting Core) ---
         focal_point = np.array(self.plotter.camera.focal_point)
@@ -296,6 +375,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         # Identify if a transparent orbital mesh was hit by the raycast
         is_orbital_hit = False
         is_orbital_hit = (picked_actor is not None and getattr(picked_actor, "_orbital_index", None) is not None)
+
         # If click hit empty space or an orbital, project fallback 3D coordinates onto the focal plane
         if np.all(world_pos == 0.0) or is_orbital_hit:
             cam_dir = focal_point - camera_pos
@@ -322,9 +402,11 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         if is_orbital_hit:
             action_map[menu.addAction("🔮 Change Orbital Color")] = lambda: self._change_orbital_color(picked_actor)
         action_map[menu.addAction("🎨 Change Background Color")] = self._change_background_color
+        action_map[menu.addAction("💾 Save PNG Image")] = lambda: self.save_image()
+        action_map[menu.addAction("🖼️ Copy Image")] = lambda: self.copy_image()
         action_map[menu.addAction("🎞️ Export MP4 Video")] = lambda: self.export(mode='mp4')
         action_map[menu.addAction("🎬 Export POV-Ray INC")] = lambda: self.export(mode='pov')
-        action_map[menu.addAction("🎬 Export Blender GLB")] = lambda: self.export(mode='bld')
+        action_map[menu.addAction("🎥 Export Blender GLB")] = lambda: self.export(mode='bld')
         # Execute menu modally at current screen cursor positions
         selected_action = menu.exec(QCursor.pos())  
 
@@ -492,7 +574,51 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
     def _change_background_color(self):
         bg_color = pv.Color(self.plotter.background_color).name
         self._open_color_dialog(bg_color, "Select Background Color", "background")
+    ###### Image
+    def save_image(self):
+        f_name = f"{self.data_.name.split('.')[0]}"
+        filename, _ = QFileDialog.getSaveFileName(
+                    None, "Save Image", f"{f_name}.png", "PNG (*.png);;JPEG (*.jpg *.jpeg);;TIFF (*.tiff *.tif)"
+                    )
+        if not filename: 
+            return
+        try:
+            self.plotter.screenshot(filename)
+            self.lineEdit.setText(f"✅ Image saved: {filename}")
+        except Exception as e:
+            self.lineEdit.setText(f"❌ Error saving image: {e}")
 
+    def copy_image(self):
+        plotter = self.plotter
+                
+        try:
+            # 2. Capture the current view as an RGB numpy array
+            # 'return_img=True' prevents saving to a file on disk
+            img_array = plotter.screenshot(None, return_img=True)
+        
+            # 3. FIX: Ensure the array is C-contiguous to avoid 'BufferError' in QImage
+            img_array = np.ascontiguousarray(img_array)
+        
+            # 4. Create QImage from the numpy buffer
+            height, width, _ = img_array.shape
+            bytes_per_line = 3 * width
+        
+            # Using .copy() ensures the clipboard data persists after the function ends
+            q_image = QtGui.QImage(
+                img_array.data, 
+                width, 
+                height, 
+                bytes_per_line, 
+                QtGui.QImage.Format_RGB888
+            ).copy()
+        
+            # 5. Push the image to the system clipboard
+            QtWidgets.QApplication.clipboard().setImage(q_image)
+            self.lineEdit.setText(f"✅ 3D View (without axes) copied to clipboard")
+        
+        except Exception as e:
+            self.lineEdit.setText(f"❌ Failed to copy image: {str(e)}")
+        
     ###### Export
     def export(self, mode='mp4'):
 
@@ -820,8 +946,8 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                     return
 
             plotter = self.plotter
-            fps = 20
-            qual = 10
+            fps = self.spin_fps.value()
+            qual = self.spin_quality.value()
 
             if platform.system() == "Darwin":
                 # 3. Start Movie-Writer 
@@ -841,6 +967,10 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             self.abort.setVisible(True)
             self.progressBar.setFormat("Video Export started... %p%") 
             self.progressBar.setRange(0, length)
+
+            self.autoscale.setChecked(False)
+
+            self._is_exporting = True  # Flag to indicate that an export is in progress (used in step_select to prevent GUI updates during export)
 
             # 4. Iterate through frames
             for i in range(length):
@@ -875,6 +1005,12 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                     return  # Clean exit
 
                 self.id = i
+
+                # Update the step_view to reflect the current frame in the GUI
+                idx = self.step_model.index(i, 0)
+                self.step_view.setCurrentIndex(idx)
+                self.step_view.scrollTo(idx)
+
                 self.plot(reset=False)
 
                 if platform.system() == "Darwin":
@@ -906,6 +1042,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             self.progressBar.setVisible(False)
             self.abort.setVisible(False)
             self._redraw_and_render(self.data_)
+            self._is_exporting = False  # Reset the export flag
 
     def abort_clicked(self):
         self.abort_export = True
@@ -914,6 +1051,13 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
     def file_select(self, current, previous=None):
         if not current.isValid():
             return
+
+        # init
+        self.nics_box.setVisible(False)
+        self.cmap_box.setVisible(False)
+        self.tensor_scaling.setVisible(False)
+        self.label_7.setVisible(False)
+        
         row = current.row()
         key = self.bdf_keys[row]
         self.data_ = self.bdf_dict[key]
@@ -931,10 +1075,17 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             self.box_nics_type.clear()
 
             if b_type == 'nics':
+                self.nics_box.setVisible(True)
                 grid_val = getattr(self.data_, 'grid_topology', '')
                 self.box_nics_grid.addItems([grid_val])
                 self.box_nics_grid.setCurrentText(grid_val)
                 self._populate_nics_type(grid_val)
+                if self.data_.grid_topology == 'bq_zmat':
+                    self.tensor_scaling.setVisible(True)
+                    self.label_7.setVisible(True)
+
+            if b_type in {'nics', 'esp', 'spin-m'}:
+                self.cmap_box.setVisible(True)
 
         # 2. Set the step_model with the correct number of steps based on the data
         #    update the step_view to select the first step (index 0) and trigger the plot update.
@@ -952,7 +1103,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 self.plot()
 
     def step_select(self, current, previous=None):
-        if not current.isValid():
+        if getattr(self, '_is_exporting', False) or not current.isValid():
             return
         self.id = current.row()
         self.plot()
@@ -1012,8 +1163,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 self.nics_scalar = "NICS_Tensor"
 
             self.mesh_args = self.prep_esp(self.min, self.max, self.nics_plane, self.nics_scalar, title)
-            mesh_args = self.mesh_args
-            self.ESP_mesh = self.plotter.add_mesh(reset_camera=reset, **mesh_args, )
+            self.ESP_mesh = self.nics_plane
 
         elif self.data_.bdf_type in {'esp', 'spin-m'}:
 
@@ -1026,20 +1176,20 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 v_max = np.max(total_esp)
                 v_min = np.min(total_esp)
                 self.mesh_args = self.prep_esp(v_min, v_max, esp_mesh, "Scalar")
-                mesh_args = self.mesh_args
                 self.ESP_mesh = esp_mesh
                 self.current_mode = "esp"
 
         elif self.data_.bdf_type in {'mo', 'spin'}:
             
             self.mesh_args={
+                "smooth_shading":True,
+                "split_sharp_edges":True,
                 "opacity":self.opacity, 
                 "pbr":True,            # activate PBR 
-                "metallic":0.5,        # Metallic
-                "roughness":0.3,       # Gloss-factor
+                "metallic":self.metallic,        # Metallic
+                "roughness":self.roughness,       # Gloss-factor
                 "smooth_shading":True
             }
-            mesh_args = self.mesh_args
 
             surf_entry = self.data_.surfaces[self.id]
 
@@ -1131,6 +1281,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 clean_args.pop('color', None)
                 actor = self.plotter.add_mesh(mesh, color=current_color, **mesh_args, **clean_args)
                 actor._is_orbital = True
+                actor._is_surface = True
                 actor._orbital_index = i 
 
         if self.ESP_mesh is not None:
@@ -1143,6 +1294,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             mesh_args['show_scalar_bar'] = False 
             # 3. Re-add the 3D surface mesh safely
             self.ESP_mesh = self.plotter.add_mesh(**mesh_args)
+            self.ESP_mesh._is_surface = True
             # 4. Freshly mount the scalar bar ONLY if the checkbox is actively checked
             if self.show_scalebar.isChecked():
                 self.plotter.add_scalar_bar(mapper=self.ESP_mesh.mapper, **self.sargs)
