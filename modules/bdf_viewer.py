@@ -1,5 +1,3 @@
-from fileinput import filename
-
 from PySide6 import QtWidgets, QtCore, QtGui
 from PySide6.QtWidgets import QFileDialog, QColorDialog, QMessageBox, QMenu
 from pyvistaqt import QtInteractor 
@@ -172,12 +170,6 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         self.nics_box.setVisible(False)
 
         self.file_select(self.list_model.index(0, 0))
-
-    """
-    - implement safeguard for v_min > v_max and v_min == v_max in BatchMol + CLI prompt
-    - implement bdf-only 
-    - improve CLI prompts (e.g. if bdf input - no grid, iso level etc. needed; info about cmap default)
-    """
 
     @staticmethod
     def _unpack_mesh(packed, scalar_name="Scalar"):
