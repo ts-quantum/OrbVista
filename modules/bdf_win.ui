@@ -146,7 +146,7 @@
      <string>(Viewport and Video Export Only)</string>
     </property>
    </widget>
-   <widget class="QWidget" name="">
+   <widget class="QWidget" name="layoutWidget_1">
     <property name="geometry">
      <rect>
       <x>0</x>
@@ -257,7 +257,7 @@
    <property name="title">
     <string>Color Map Properties</string>
    </property>
-   <widget class="QWidget" name="">
+   <widget class="QWidget" name="layoutWidget_2">
     <property name="geometry">
      <rect>
       <x>0</x>
@@ -305,7 +305,7 @@
         </font>
        </property>
        <property name="text">
-        <string>Show ScaleBar</string>
+        <string>Show Colorbar</string>
        </property>
       </widget>
      </item>
@@ -323,7 +323,7 @@
      </item>
     </layout>
    </widget>
-   <widget class="QWidget" name="">
+   <widget class="QWidget" name="layoutWidget_3">
     <property name="geometry">
      <rect>
       <x>0</x>

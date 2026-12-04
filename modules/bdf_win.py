@@ -71,13 +71,13 @@ class Ui_Dialog(object):
         font1 = QFont()
         font1.setPointSize(10)
         self.label_8.setFont(font1)
-        self.widget = QWidget(self.surf_box)
-        self.widget.setObjectName(u"widget")
-        self.widget.setGeometry(QRect(0, 40, 241, 131))
-        self.gridLayout = QGridLayout(self.widget)
+        self.layoutWidget_1 = QWidget(self.surf_box)
+        self.layoutWidget_1.setObjectName(u"layoutWidget_1")
+        self.layoutWidget_1.setGeometry(QRect(0, 40, 241, 131))
+        self.gridLayout = QGridLayout(self.layoutWidget_1)
         self.gridLayout.setObjectName(u"gridLayout")
         self.gridLayout.setContentsMargins(0, 0, 0, 0)
-        self.label_2 = QLabel(self.widget)
+        self.label_2 = QLabel(self.layoutWidget_1)
         self.label_2.setObjectName(u"label_2")
         font2 = QFont()
         font2.setPointSize(12)
@@ -86,21 +86,21 @@ class Ui_Dialog(object):
 
         self.gridLayout.addWidget(self.label_2, 0, 0, 1, 1)
 
-        self.spin_opacity = QDoubleSpinBox(self.widget)
+        self.spin_opacity = QDoubleSpinBox(self.layoutWidget_1)
         self.spin_opacity.setObjectName(u"spin_opacity")
         self.spin_opacity.setDecimals(0)
         self.spin_opacity.setSingleStep(5.000000000000000)
 
         self.gridLayout.addWidget(self.spin_opacity, 0, 1, 1, 1)
 
-        self.label_9 = QLabel(self.widget)
+        self.label_9 = QLabel(self.layoutWidget_1)
         self.label_9.setObjectName(u"label_9")
         self.label_9.setFont(font2)
         self.label_9.setWordWrap(True)
 
         self.gridLayout.addWidget(self.label_9, 1, 0, 1, 1)
 
-        self.spin_metallic = QDoubleSpinBox(self.widget)
+        self.spin_metallic = QDoubleSpinBox(self.layoutWidget_1)
         self.spin_metallic.setObjectName(u"spin_metallic")
         self.spin_metallic.setDecimals(1)
         self.spin_metallic.setMaximum(1.000000000000000)
@@ -108,14 +108,14 @@ class Ui_Dialog(object):
 
         self.gridLayout.addWidget(self.spin_metallic, 1, 1, 1, 1)
 
-        self.label_10 = QLabel(self.widget)
+        self.label_10 = QLabel(self.layoutWidget_1)
         self.label_10.setObjectName(u"label_10")
         self.label_10.setFont(font2)
         self.label_10.setWordWrap(True)
 
         self.gridLayout.addWidget(self.label_10, 2, 0, 1, 1)
 
-        self.spin_roughness = QDoubleSpinBox(self.widget)
+        self.spin_roughness = QDoubleSpinBox(self.layoutWidget_1)
         self.spin_roughness.setObjectName(u"spin_roughness")
         self.spin_roughness.setDecimals(1)
         self.spin_roughness.setMaximum(1.000000000000000)
@@ -127,13 +127,13 @@ class Ui_Dialog(object):
         self.cmap_box.setObjectName(u"cmap_box")
         self.cmap_box.setGeometry(QRect(460, 10, 191, 181))
         self.cmap_box.setFont(font)
-        self.widget1 = QWidget(self.cmap_box)
-        self.widget1.setObjectName(u"widget1")
-        self.widget1.setGeometry(QRect(0, 70, 181, 94))
-        self.gridLayout_2 = QGridLayout(self.widget1)
+        self.layoutWidget_2 = QWidget(self.cmap_box)
+        self.layoutWidget_2.setObjectName(u"layoutWidget_2")
+        self.layoutWidget_2.setGeometry(QRect(0, 70, 181, 94))
+        self.gridLayout_2 = QGridLayout(self.layoutWidget_2)
         self.gridLayout_2.setObjectName(u"gridLayout_2")
         self.gridLayout_2.setContentsMargins(0, 0, 0, 0)
-        self.label_3 = QLabel(self.widget1)
+        self.label_3 = QLabel(self.layoutWidget_2)
         self.label_3.setObjectName(u"label_3")
         font3 = QFont()
         font3.setPointSize(13)
@@ -141,46 +141,46 @@ class Ui_Dialog(object):
 
         self.gridLayout_2.addWidget(self.label_3, 0, 0, 1, 1)
 
-        self.label_4 = QLabel(self.widget1)
+        self.label_4 = QLabel(self.layoutWidget_2)
         self.label_4.setObjectName(u"label_4")
         self.label_4.setFont(font3)
 
         self.gridLayout_2.addWidget(self.label_4, 0, 1, 1, 1)
 
-        self.c_min = QLineEdit(self.widget1)
+        self.c_min = QLineEdit(self.layoutWidget_2)
         self.c_min.setObjectName(u"c_min")
 
         self.gridLayout_2.addWidget(self.c_min, 1, 0, 1, 1)
 
-        self.c_max = QLineEdit(self.widget1)
+        self.c_max = QLineEdit(self.layoutWidget_2)
         self.c_max.setObjectName(u"c_max")
 
         self.gridLayout_2.addWidget(self.c_max, 1, 1, 1, 1)
 
-        self.show_scalebar = QCheckBox(self.widget1)
+        self.show_scalebar = QCheckBox(self.layoutWidget_2)
         self.show_scalebar.setObjectName(u"show_scalebar")
         self.show_scalebar.setFont(font3)
 
         self.gridLayout_2.addWidget(self.show_scalebar, 2, 0, 1, 2)
 
-        self.autoscale = QCheckBox(self.widget1)
+        self.autoscale = QCheckBox(self.layoutWidget_2)
         self.autoscale.setObjectName(u"autoscale")
         self.autoscale.setFont(font3)
 
         self.gridLayout_2.addWidget(self.autoscale, 3, 0, 1, 2)
 
-        self.widget2 = QWidget(self.cmap_box)
-        self.widget2.setObjectName(u"widget2")
-        self.widget2.setGeometry(QRect(0, 30, 182, 26))
-        self.horizontalLayout_2 = QHBoxLayout(self.widget2)
+        self.layoutWidget_3 = QWidget(self.cmap_box)
+        self.layoutWidget_3.setObjectName(u"layoutWidget_3")
+        self.layoutWidget_3.setGeometry(QRect(0, 30, 182, 26))
+        self.horizontalLayout_2 = QHBoxLayout(self.layoutWidget_3)
         self.horizontalLayout_2.setObjectName(u"horizontalLayout_2")
         self.horizontalLayout_2.setContentsMargins(0, 0, 0, 0)
-        self.cmap = QComboBox(self.widget2)
+        self.cmap = QComboBox(self.layoutWidget_3)
         self.cmap.setObjectName(u"cmap")
 
         self.horizontalLayout_2.addWidget(self.cmap)
 
-        self.label = QLabel(self.widget2)
+        self.label = QLabel(self.layoutWidget_3)
         self.label.setObjectName(u"label")
         self.label.setFont(font3)
 
@@ -259,7 +259,7 @@ class Ui_Dialog(object):
         self.cmap_box.setTitle(QCoreApplication.translate("Dialog", u"Color Map Properties", None))
         self.label_3.setText(QCoreApplication.translate("Dialog", u"Clim Min", None))
         self.label_4.setText(QCoreApplication.translate("Dialog", u"Clim Max", None))
-        self.show_scalebar.setText(QCoreApplication.translate("Dialog", u"Show ScaleBar", None))
+        self.show_scalebar.setText(QCoreApplication.translate("Dialog", u"Show Colorbar", None))
         self.autoscale.setText(QCoreApplication.translate("Dialog", u"Autoscale", None))
         self.label.setText(QCoreApplication.translate("Dialog", u"Color Map", None))
         self.nics_box.setTitle(QCoreApplication.translate("Dialog", u"NICS Selection", None))

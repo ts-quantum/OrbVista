@@ -522,6 +522,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.copied_fragment = None
 
         self.ir_dialog = None
+        self.plot_ir.clicked.connect(self.plot_ir_clicked)
+        self.plot_ir.setText("📈 Plot IR Spec")
         ## Initialization of variables
         self.dataset_dict = {} # initialize dictionary for molecule files
         
@@ -2410,7 +2412,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.orb_mesh = None
         self.mesh_args = []
         self.ESP_mesh = None
-        self.current_mode = ''
+        self.current_mode = None
         self.nics_mode = ''
         self.nics_plane = None
         self.nics_scalar = ''
@@ -2422,9 +2424,10 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.show_bq = True
         self.reset_nics_arrows()
 
-        self.label_tensor_scale.setVisible(False)
-        self.tensor_scaling.setVisible(False)
-        self.tensor_scaling.setValue(1.0)
+        with QtCore.QSignalBlocker(self.tensor_scaling):
+            self.label_tensor_scale.setVisible(False)
+            self.tensor_scaling.setVisible(False)
+            self.tensor_scaling.setValue(1.0)
         self.rep_type = None
 
         self.input_v_min.setText("")
@@ -2553,28 +2556,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 f_list.append(label)
             self.freq_model.setStringList(f_list)
             self.stackedWidget.setCurrentIndex(1)
-            # IR Spec.     
-            self.ftir_line_color = "#FF2600EA" # reset
-            # Create and launch the separate, safe IR window 
-            # pass references to your existing menus and pick-handlers!
-            self.ir_dialog = IRSpecDialog(
-                parent=self, 
-                data_object=self.data_, 
-                context_menu_handler=self.show_2d_menu, 
-                pick_handler=self.on_step_picked
-            )
-
-            # Event if user closes Dialog 'X'
-            self.ir_dialog.destroyed.connect(self._reset_dialog_variable)
-        
-            # Open as non-modal window so the user can look at both 3D view and spectrum!
-            self.ir_dialog.show()
-        
-            # Safely ensure PyVista mouse coordinates stay active
-            self.mouse_start_pos = None
-            if hasattr(self, 'plotter'):
-                self.plotter.interactor.setFocus()
-
+            #######
         # Case 3: NICS
         elif self.data_.type == 'nics':
             self.id = 0
@@ -2627,6 +2609,33 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
 
         self._redraw_and_render(self.data_)
 
+    # Plot IR Spectrum
+    def plot_ir_clicked(self):
+        if self.data_ is None or self.data_.type != 'freq':
+            self.lineEdit.setText("⚠️ No frequency data loaded, cannot plot IR spectrum.")
+            return
+        # IR Spec.     
+        self.ftir_line_color = "#FF2600EA" # reset
+        # Create and launch the separate, safe IR window 
+        # pass references to your existing menus and pick-handlers!
+        self.ir_dialog = IRSpecDialog(
+            parent=self, 
+            data_object=self.data_, 
+            context_menu_handler=self.show_2d_menu, 
+            pick_handler=self.on_step_picked
+        )
+    
+        # Event if user closes Dialog 'X'
+        self.ir_dialog.destroyed.connect(self._reset_dialog_variable)
+    
+        # Open as non-modal window so the user can look at both 3D view and spectrum!
+        self.ir_dialog.show()
+    
+        # Safely ensure PyVista mouse coordinates stay active
+        self.mouse_start_pos = None
+        if hasattr(self, 'plotter'):
+            self.plotter.interactor.setFocus()
+    
     # Context Menu 'File Select'
     def show_context_menu(self, position):
         # determine which item was right-clicked
@@ -3070,89 +3079,116 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         if not path:
             return
 
+        # Default to replacing the session if the current session is empty
+        reply = QMessageBox.StandardButton.No
+        if len(self.dataset_dict) > 0:
+            reply = QMessageBox.question(
+                self,  # parent Widget
+                "Load Session",
+                f"Append '{Path(path).stem}.obv' to current session?\n(No = Erase current session, Cancel = Abort)",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Yes,  # default
+            )
+            if reply == QMessageBox.StandardButton.Cancel:
+                return
+
         try:
-
-            self.session_name = path
-            self.setWindowTitle(f"OrbVista 2 - {os.path.basename(path)}")
-
             with open(path, 'rb') as f:
                 session_data = pickle.load(f)
+
+            loaded_datasets = session_data.get("datasets", {})
+            active_name = session_data.get("active_dataset", "")
+
+            if reply == QMessageBox.StandardButton.No:  # Erase current session
+                self.session_name = path
+                self.setWindowTitle(f"OrbVista 2 - {os.path.basename(path)}")
                 
-            # 1. retrieve the datasets dictionary from the session data (pickle dump)
-            # Clears Session!!!
-            self.dataset_dict = session_data.get("datasets", {})
-            
+                # 1. retrieve the datasets dictionary from the session data (pickle dump)
+                # Clears Session!!!
+                self.dataset_dict = loaded_datasets
+            else:  # Append to current session
+                # Iterate through incoming datasets and prevent key collisions
+                for k, val in loaded_datasets.items():
+                    new_key = k
+                    counter = 2
+                    while new_key in self.dataset_dict:
+                        new_key = f"{k} ({counter})"
+                        counter += 1
+                    val.name = new_key
+                    self.dataset_dict[new_key] = val
+                    if k == active_name:
+                        active_name = new_key
+
             # 2. Extract the file list for the Qt list model
             current = list(self.dataset_dict.keys())
-            self.list_model.setStringList(current) 
+            self.list_model.setStringList(current)
 
             # 3. Restore the active state (which molecule was loaded? which step?)
-            active_name = session_data.get("active_dataset", "")
             active_step = session_data.get("active_step", 0)
             if active_name in self.dataset_dict:
                 self.data_ = self.dataset_dict[active_name]
-                id = min(active_step, len(self.data_.energies) - 1) if self.data_.energies else 0
+                step_id = min(active_step, len(self.data_.energies) - 1) if getattr(self.data_, 'energies', None) else 0
                 self.set_file_focus(active_name)
-                self.plot_picked(self.data_, id)
-                self.id = id
+                self.plot_picked(self.data_, step_id)
+                self.id = step_id
 
             # 1. read the GUI state (checkboxes) from the session data
             if "bounding_box" in session_data:
                 self.bounding_box.setChecked(session_data["bounding_box"])
             if "show_atm_no" in session_data:
                 self.show_atm_no.setChecked(session_data["show_atm_no"])
-                
+
             # 2. restore the highlight IDs and ROSA highlight IDs from the session data
             self.highlight_ids = session_data.get("highlight_ids", [])
             self.rosa_highlight_ids = session_data.get("rosa_highlight_ids", [])
-            
+
             # 3. load the global and local control points from the session data, converting them to NumPy arrays
-            raw_pts = session_data.get("global_control_pts", None)
-            raw_local_pts = session_data.get("local_control_pts", None)
-            
+            raw_pts = session_data.get("global_control_pts") or []
+            raw_local_pts = session_data.get("local_control_pts") or []
+
             if len(raw_local_pts) > 0 or len(raw_pts) > 0:
-                self.global_control_pts = [np.array(pt, dtype=float) for pt in raw_pts] if raw_pts else []
-                self.local_control_pts = [np.array(pt, dtype=float) for pt in raw_local_pts] if raw_local_pts else []
-                            
+                self.global_control_pts = [np.array(pt, dtype=float) for pt in raw_pts]
+                self.local_control_pts = [np.array(pt, dtype=float) for pt in raw_local_pts]
+
                 # 4. if control points are available, redraw the interactive spheres and the preview plane
-                if self.global_control_pts and len(self.global_control_pts) == 3:
+                if len(self.global_control_pts) == 3:
                     # delete the old actors from the plotter to avoid duplicates
                     for idx in range(3):
                         self.plotter.remove_actor(f"control_point_{idx}")
                     self.plotter.remove_actor("preview_plane_mesh")
-                    
+
                     # redraw the control point spheres in the 3D plotter
                     for idx in range(3):
                         sphere = pv.Sphere(radius=0.18, center=self.global_control_pts[idx])
                         self.plotter.add_mesh(
-                            sphere, 
-                            color="#FF0073", 
-                            name=f"control_point_{idx}", 
-                            pickable=True                
+                            sphere,
+                            color="#FF0073",
+                            name=f"control_point_{idx}",
+                            pickable=True
                         )
-                    
-                    # Retrieve the mathematical parameters (n_x and n_y must be class variables 
+
+                    # Retrieve the mathematical parameters (n_x and n_y must be class variables
                     # or default values, e.g. self.n_x, self.n_y)
                     n_x_val = getattr(self, 'n_x', 50)
                     n_y_val = getattr(self, 'n_y', 50)
-                    
+
                     # create the preview plane mesh based on the global control points
                     coords = self.global_control_pts
                     self.preview_plane_mesh = gen_bounding_plane(coords, n_x_val, n_y_val)
 
                     # add the preview plane mesh to the plotter with specified color and opacity
                     self.plotter.add_mesh(
-                        self.preview_plane_mesh, 
-                        color="#FF0073", 
-                        opacity=0.4, 
+                        self.preview_plane_mesh,
+                        color="#FF0073",
+                        opacity=0.4,
                         name="preview_plane_mesh",
                         show_edges=True
                     )
-                
+
             self._redraw_and_render(self.data_)
-            
+
             self.lineEdit.setText(f"✅ Session (Binary) '{os.path.basename(path)}' successfully loaded.")
-            
+
         except Exception as e:
             self.lineEdit.setText(f"❌ Error loading binary session: {e}")
 
@@ -7026,19 +7062,40 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             for mesh, args in visual_objects:
                     self.plotter.add_mesh(mesh, smooth_shading=True, **args)
             
-            self.progressBar.setVisible(True)
-            self.abort.setVisible(True)
-            self.lineEdit.setText(f"ℹ️ ESP Calculation started for {self.data_.name}")
-            # 
-            mol, dm, surf,_ = prep_esp_molden(self.data_, iso_val=self.iso_value_m, 
-                        nx=self.nx, ny=self.ny, nz=self.nz, padding=self.padding)
-        
-            self.start_time = time.time() 
-            self.progressBar.setRange(0,0)
+            grid_dict = getattr(self.data_, 'grid_dict', None)
+            esp_link = getattr(self.data_, 'esp_link', None)
+            _is_grid_unchanged = False
 
-            self.esp_thread = ESPWorkerThread(dm, mol, surf)
-            self.esp_thread.finished.connect(self.on_esp_finished)
-            self.esp_thread.start(QThread.HighestPriority)
+            if isinstance(grid_dict, dict):
+                if (self.nx == grid_dict.get('nx') and 
+                    self.ny == grid_dict.get('ny') and 
+                    self.nz == grid_dict.get('nz') and 
+                    self.padding == grid_dict.get('padding') and
+                    self.iso_value_m == grid_dict.get('iso_value_m')):
+                    _is_grid_unchanged = True
+
+            if esp_link is not None and _is_grid_unchanged:
+                surf = pv.PolyData(esp_link["vertices"], esp_link["faces"])
+                surf.point_data["ESP"] = esp_link["scalars"]
+                v_min = float(np.min(esp_link["scalars"]))
+                v_max = float(np.max(esp_link["scalars"]))
+                self.mesh_args = self.prep_esp(v_min, v_max, surf, "ESP")
+                self.ESP_mesh = self.plotter.add_mesh(**self.mesh_args)
+                self.lineEdit.setText(f"✅ ESP Surface successfully loaded from cache for {self.data_.name}")
+            else:
+                self.progressBar.setVisible(True)
+                self.abort.setVisible(True)
+                self.lineEdit.setText(f"ℹ️ ESP Calculation started for {self.data_.name}")
+                # 
+                mol, dm, surf,_ = prep_esp_molden(self.data_, iso_val=self.iso_value_m, 
+                            nx=self.nx, ny=self.ny, nz=self.nz, padding=self.padding)
+            
+                self.start_time = time.time() 
+                self.progressBar.setRange(0,0)
+
+                self.esp_thread = ESPWorkerThread(dm, mol, surf)
+                self.esp_thread.finished.connect(self.on_esp_finished)
+                self.esp_thread.start(QThread.HighestPriority)
             
         else:
             QMessageBox.information(self, "Plot", f"selected data type:'{self.data_.type}' is not allowed for ESP Plot ")
@@ -7057,6 +7114,21 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.mesh_args = self.prep_esp(v_min, v_max, surf, "ESP")
             mesh_args = self.mesh_args
             self.ESP_mesh = self.plotter.add_mesh(**mesh_args)
+
+            # store the ESP data in the data object for future reference
+            scalar_name = "ESP"  # 
+            packed = {
+                "vertices": np.asarray(surf.points, dtype=np.float32),
+                "faces": np.asarray(surf.faces, dtype=np.int32)
+            }
+            if scalar_name and scalar_name in surf.point_data:
+                packed["scalars"] = np.asarray(surf.point_data[scalar_name], dtype=np.float32)
+                self.data_.esp_link = packed  # Store the ESP data in the data object for future reference
+                self.dataset_dict[self.data_.name].esp_link = packed  # Store in the dataset dictionary as well
+                grid_dict = {'nx': self.nx, 'ny': self.ny, 'nz': self.nz, 
+                             'padding': self.padding, 'iso_value_m': self.iso_value_m}
+                self.data_.grid_dict = grid_dict
+                self.dataset_dict[self.data_.name].grid_dict = grid_dict
 
             self.progressBar.setRange(0, 100)
             self.progressBar.setValue(100)
@@ -7866,13 +7938,16 @@ if __name__ == '__main__':
 #- clean-up input generator, set job, basis, etc. based on 'software_select' --> solved
 #- re-implement radial pattern! (NICS) --> solved
 #- hide progress bar; clean-up system messages.... --> solved
-#- insert magnetic shield tensor ellipsoid (small number of NICS points) --> running
+#- insert magnetic shield tensor ellipsoid (small number of NICS points) --> solved
 #- implement local Z-Matrix for positioning of Bq Points --> solved
-- implement *.bdf parser
-- use *.bdf pipeline for rendering software independent animations
+#- implement *.bdf parser and use *.bdf pipeline for rendering software independent animations
 (use BatchMol to create *.bdf from  esp, mo, etc. and read with OrbVista)
 (implement as separate window; listbox with all steps in bdf, selections
 for cmap, opacity, clim etc., export options: mp4, glb, inc)
+#- save esp mesh in main.py (for replotting, only if grid is unchanged) --> solved
+#- implement button for FTIR --> solved
+#- load obv - append session or replace? --> solved
+- check CFOUR
 - create html multi-page manual --> started
 
 

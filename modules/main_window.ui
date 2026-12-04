@@ -279,7 +279,7 @@
         <normaloff>.</normaloff>.</iconset>
       </property>
      </widget>
-     <widget class="QWidget" name="layoutWidget">
+     <widget class="QWidget" name="layoutWidget_">
       <property name="geometry">
        <rect>
         <x>480</x>
@@ -569,7 +569,7 @@ Opacity %</string>
         <item row="2" column="0" colspan="2">
          <widget class="QCheckBox" name="check_scalar_bar">
           <property name="text">
-           <string>Show ScaleBar</string>
+           <string>Show Colorbar</string>
           </property>
           <property name="checked">
            <bool>true</bool>
@@ -1472,7 +1472,7 @@ Opacity %</string>
      <rect>
       <x>20</x>
       <y>260</y>
-      <width>241</width>
+      <width>251</width>
       <height>321</height>
      </rect>
     </property>
@@ -1559,9 +1559,9 @@ Opacity %</string>
       <property name="geometry">
        <rect>
         <x>0</x>
-        <y>50</y>
-        <width>231</width>
-        <height>241</height>
+        <y>70</y>
+        <width>241</width>
+        <height>221</height>
        </rect>
       </property>
      </widget>
@@ -1569,7 +1569,7 @@ Opacity %</string>
       <property name="geometry">
        <rect>
         <x>0</x>
-        <y>20</y>
+        <y>50</y>
         <width>141</width>
         <height>16</height>
        </rect>
@@ -1578,23 +1578,42 @@ Opacity %</string>
        <string>Select Vibration Mode</string>
       </property>
      </widget>
+     <widget class="QPushButton" name="plot_ir">
+      <property name="geometry">
+       <rect>
+        <x>0</x>
+        <y>10</y>
+        <width>113</width>
+        <height>32</height>
+       </rect>
+      </property>
+      <property name="text">
+       <string>Plot IR Spec</string>
+      </property>
+     </widget>
+     <widget class="QPushButton" name="animate_freq">
+      <property name="geometry">
+       <rect>
+        <x>0</x>
+        <y>292</y>
+        <width>101</width>
+        <height>32</height>
+       </rect>
+      </property>
+      <property name="text">
+       <string>Play / Pause</string>
+      </property>
+     </widget>
      <widget class="QWidget" name="">
       <property name="geometry">
        <rect>
-        <x>-10</x>
-        <y>290</y>
-        <width>241</width>
-        <height>36</height>
+        <x>110</x>
+        <y>294</y>
+        <width>131</width>
+        <height>26</height>
        </rect>
       </property>
       <layout class="QHBoxLayout" name="horizontalLayout_4">
-       <item>
-        <widget class="QPushButton" name="animate_freq">
-         <property name="text">
-          <string>Play / Pause</string>
-         </property>
-        </widget>
-       </item>
        <item>
         <widget class="QLabel" name="label_9">
          <property name="text">

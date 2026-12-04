@@ -174,11 +174,9 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         self.file_select(self.list_model.index(0, 0))
 
     """
-    - save esp mesh in main.py (for replotting, only if grid is unchanged)
     - implement safeguard for v_min > v_max and v_min == v_max in BatchMol + CLI prompt
     - implement bdf-only 
-    - improve CLI prompts (e.g. if bdf input - no grid, iso level etc. needed; cmap default)
-    - check CFOUR 
+    - improve CLI prompts (e.g. if bdf input - no grid, iso level etc. needed; info about cmap default)
     """
 
     @staticmethod
