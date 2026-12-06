@@ -2,14 +2,11 @@
 /dev/
 
 # python system files and folders
-**__pycache__/
-*.pyc
-.DS_Store 
-
-# venv
+**/__pycache__/
+*.py[cod]
+.DS_Store
 
 # IDE settings
-.DS_Store
 .vscode/
 
 # misc. folders
