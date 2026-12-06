@@ -253,6 +253,14 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         # 2. Create PyVista Plotter 
         plt = QtInteractor(self.three_d_view) 
         plt.set_background("#19135BED")
+        self.sb_text_color = (0.5, 0.5, 0.5)
+        self.sargs = {
+                    "fmt": "%1.2e",          # 2 decimal places in scientific notation (e.g., 2.50e-02)
+                    "n_labels": 5,           # Exactly 5 evenly distributed ticks (Min, 3x Mid, Max)
+                    "title_font_size": 12,   # 
+                    "label_font_size": 12,   # 
+                    "shadow": False,         #
+                }
         plt.add_axes()
         # 3. Embed the plotter into the container layout.
         # Missing layout for vtk_container in the Designer:
@@ -603,6 +611,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
                 "📸 Save Image": self.handle_save_geo_image,
                 "👥 Copy Image": self.handle_copy_geo_image,
                 "🎨 Change Background": self.handle_change_bgr,
+                "🖍️ Change Colorbar Font Color": self.handle_cb_txt_color,
                 "🎬 Export to POV-Ray": self.export_povray,
                 "🎨 Export to Blender": self.export_blender,
             }
@@ -701,6 +710,20 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
                # no gradient
                plotter.set_background(color_bottom.name())
            plotter.render()
+
+    def handle_cb_txt_color(self, idx=None):
+        initial_color = QColor.fromRgbF(*self.sb_text_color)
+        color = QColorDialog.getColor(initial_color, self, "Select ScalarBar Text Color")
+        if not color.isValid():
+            return
+        self.sb_text_color = color.getRgbF()[:3]
+
+        if self.plotter.scalar_bars:
+            for sb in self.plotter.scalar_bars.values():
+                sb.GetTitleTextProperty().SetColor(*self.sb_text_color)
+                sb.GetLabelTextProperty().SetColor(*self.sb_text_color)
+                sb.Modified()
+            self.plotter.render()
 
     def export_povray(self, idx):
         path, _ = QFileDialog.getSaveFileName(None, "Export POV-Ray", "POV-Ray", "povray (*.inc)")
@@ -1629,13 +1652,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
 
         self.fine_plane, self.m_in, self.m_ax = self.plot_3d(self.grid_points, data_values, self.global_control_pts, self.scalar_title, self.type)
 
-        sbar_args = {
-            "fmt": "%1.2e",          # 2 decimal places in scientific notation (e.g., 2.50e-02)
-            "n_labels": 5,           # Exactly 5 evenly distributed ticks (Min, 3x Mid, Max)
-            "title_font_size": 12,   # 
-            "label_font_size": 12,   # 
-            "shadow": False,         # 
-        }
+        ###
 
         self.mesh = self.plotter.add_mesh(
             self.fine_plane,
@@ -1645,10 +1662,10 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
             smooth_shading=True,
             clim=[self.m_in, self.m_ax],          
             name="nics_slicing_plane",
-            scalar_bar_args=sbar_args
+            scalar_bar_args=self.sargs
         )
-        self.plotter.scalar_bar.GetTitleTextProperty().SetColor(0.5, 0.5, 0.5)
-        self.plotter.scalar_bar.GetLabelTextProperty().SetColor(0.5, 0.5, 0.5)
+        self.plotter.scalar_bar.GetTitleTextProperty().SetColor(self.sb_text_color)
+        self.plotter.scalar_bar.GetLabelTextProperty().SetColor(self.sb_text_color)
         self.plotter.render()
   
         self.plot_2d(self.atm_points, self.atm_types, self.fine_plane, self.scalar_title, self.ax_title)
@@ -1671,13 +1688,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         
         self.fine_plane, self.m_in, self.m_ax, self.scalar_title = self.plot_3d_zz(nics_points, self.tensor_list, self.global_control_pts)
 
-        sbar_args = {
-                    "fmt": "%1.2e",          # 2 decimal places in scientific notation (e.g., 2.50e-02)
-                    "n_labels": 5,           # Exactly 5 evenly distributed ticks (Min, 3x Mid, Max)
-                    "title_font_size": 12,   # 
-                    "label_font_size": 12,   # 
-                    "shadow": False,         # 
-                }
+        ###
         
         self.mesh = self.plotter.add_mesh(
             self.fine_plane,
@@ -1687,10 +1698,10 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
             smooth_shading=True,
             clim=[self.m_in, self.m_ax],          
             name="nics_slicing_plane",
-            scalar_bar_args=sbar_args
+            scalar_bar_args=self.sargs
         )
-        self.plotter.scalar_bar.GetTitleTextProperty().SetColor(0.5, 0.5, 0.5)
-        self.plotter.scalar_bar.GetLabelTextProperty().SetColor(0.5, 0.5, 0.5)
+        self.plotter.scalar_bar.GetTitleTextProperty().SetColor(self.sb_text_color)
+        self.plotter.scalar_bar.GetLabelTextProperty().SetColor(self.sb_text_color)
         self.plotter.render()
 
         self.plot_2d(real_points, real_types, self.fine_plane, scalars=self.scalar_title, ax_title = "Out-of-Plane Shielding Contour (NICS_zz) [ppm]")

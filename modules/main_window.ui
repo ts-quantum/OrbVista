@@ -1604,12 +1604,12 @@ Opacity %</string>
        <string>Play / Pause</string>
       </property>
      </widget>
-     <widget class="QWidget" name="">
+     <widget class="QWidget" name="layoutWidget">
       <property name="geometry">
        <rect>
         <x>110</x>
         <y>294</y>
-        <width>131</width>
+        <width>132</width>
         <height>26</height>
        </rect>
       </property>
@@ -1777,7 +1777,7 @@ Opacity %</string>
    </widget>
    <widget class="QMenu" name="menuAnalysis">
     <property name="title">
-     <string>Analysis</string>
+     <string>Advanced</string>
     </property>
     <addaction name="action2d_slicing"/>
     <addaction name="actionNEB_Tool"/>

@@ -1,5 +1,5 @@
 from PySide6 import QtWidgets, QtCore, QtGui
-from PySide6.QtWidgets import QFileDialog, QColorDialog, QMessageBox, QMenu
+from PySide6.QtWidgets import QFileDialog, QColorDialog, QMessageBox, QMenu, QApplication, QWidget
 from pyvistaqt import QtInteractor 
 from PySide6.QtCore import (QStringListModel, Qt, QEvent,
                              QCoreApplication, QPointF)
@@ -32,6 +32,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         self.plotter = QtInteractor(self.plot_widget) 
         self.plotter.set_background("#19135BED")
         self.plotter.theme.font.color = "#888888"
+        self.sb_text_color = (0.5, 0.5, 0.5)
         self.plotter.add_axes()
         
         self.plotter.enable_ssao(radius=0.5, bias=0.01) # soft shadows
@@ -170,6 +171,17 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         self.nics_box.setVisible(False)
 
         self.file_select(self.list_model.index(0, 0))
+
+        # reset font and stylesheet for groupBoxes and all widgets within
+        default_font = QApplication.font()
+        self.groupBox.setStyleSheet("")
+        self.groupBox.setFont(default_font)
+        for box in {self.groupBox, self.surf_box, self.nics_box, self.cmap_box}:
+            box.setStyleSheet("")
+            box.setFont(default_font)
+            for child in box.findChildren(QWidget):
+                child.setStyleSheet("")
+                child.setFont(default_font)
 
     @staticmethod
     def _unpack_mesh(packed, scalar_name="Scalar"):
@@ -313,8 +325,8 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 self.plotter.remove_scalar_bar()
             else:
                 self.plotter.add_scalar_bar(mapper=self.ESP_mesh.mapper, **self.sargs)
-                self.plotter.scalar_bar.GetTitleTextProperty().SetColor(0.5, 0.5, 0.5)
-                self.plotter.scalar_bar.GetLabelTextProperty().SetColor(0.5, 0.5, 0.5)
+                self.plotter.scalar_bar.GetTitleTextProperty().SetColor(self.sb_text_color)
+                self.plotter.scalar_bar.GetLabelTextProperty().SetColor(self.sb_text_color)
             self.plotter.render()
         except:
             None
@@ -389,8 +401,11 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         )
         action_map = {} 
         # SECTION 1: Orbital properties (Injected if an orbital layer is pierced)
+
         if is_orbital_hit:
             action_map[menu.addAction("🔮 Change Orbital Color")] = lambda: self._change_orbital_color(picked_actor)
+        if len(self.plotter.scalar_bars) > 0:
+            action_map[menu.addAction("🖍️ Change Colorbar Font Color")] = lambda: self._change_cb_font()
         action_map[menu.addAction("🎨 Change Background Color")] = self._change_background_color
         action_map[menu.addAction("💾 Save PNG Image")] = lambda: self.save_image()
         action_map[menu.addAction("🖼️ Copy Image")] = lambda: self.copy_image()
@@ -482,6 +497,22 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         # Trigger an immediate graphical update pass
         self.plotter.render()
 
+    def _change_cb_font(self):
+        initial_color = QColor.fromRgbF(*self.sb_text_color)
+        color = QColorDialog.getColor(initial_color, self, "Select ScalarBar Text Color")
+        if not color.isValid():
+            return
+        self.sb_text_color = color.getRgbF()[:3]
+
+        for title in list(self.plotter.scalar_bars.keys()):
+            self.plotter.remove_scalar_bar(title)
+
+        if self.show_scalebar.isChecked():
+            self.plotter.add_scalar_bar(mapper=self.ESP_mesh.mapper, **self.sargs)
+            # set the color of the scalar bar title and labels to a custom color
+            self.plotter.scalar_bar.GetTitleTextProperty().SetColor(self.sb_text_color)
+            self.plotter.scalar_bar.GetLabelTextProperty().SetColor(self.sb_text_color)
+            
     def _open_color_dialog(self, initial_color, title, target_type, actor=None):
         """Central method for opening the non-modal dialog."""
         self._color_target = {"type": target_type, "actor": actor}
@@ -1043,6 +1074,9 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             return
 
         # init
+        self.plotter.set_background("#19135BED")
+        self.sb_text_color = (0.5, 0.5, 0.5)
+        
         self.nics_box.setVisible(False)
         self.cmap_box.setVisible(False)
         self.tensor_scaling.setVisible(False)
@@ -1288,9 +1322,9 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             # 4. Freshly mount the scalar bar ONLY if the checkbox is actively checked
             if self.show_scalebar.isChecked():
                 self.plotter.add_scalar_bar(mapper=self.ESP_mesh.mapper, **self.sargs)
-                # set the color of the scalar bar title and labels to a neutral gray for better visibility
-                self.plotter.scalar_bar.GetTitleTextProperty().SetColor(0.5, 0.5, 0.5)
-                self.plotter.scalar_bar.GetLabelTextProperty().SetColor(0.5, 0.5, 0.5)
+                # set the color of the scalar bar title and labels to a custom color
+                self.plotter.scalar_bar.GetTitleTextProperty().SetColor(self.sb_text_color)
+                self.plotter.scalar_bar.GetLabelTextProperty().SetColor(self.sb_text_color)
 
         if 'saved_cpos' in locals() and saved_cpos is not None:
             try: 

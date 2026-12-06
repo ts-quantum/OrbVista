@@ -206,7 +206,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         #w/o reverse:
         cmap_list=[name for name in colormaps if not name.endswith('_r')]
         cmap_list.sort()
-        
+
+        self.sb_color = (0.5, 0.5, 0.5)  
         self.colorbox.addItems(cmap_list)
         self.colorbox.currentTextChanged.connect(self.color_changed)
         self.color = "rainbow"
@@ -219,7 +220,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             n_labels=5,
             fmt="%.3f",
             font_family="arial",
-            color="white",              # title and label 
+            color=self.sb_color,              # title and label 
             position_x=0.85,     # 85% to the right (near the right edge)
             position_y=0.25,     # starts at 25% Height
             vertical=True               # Optional: vertical orientation
@@ -308,12 +309,12 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.save_mopac.setText("📤 Export MOPAC Z-Matrix")
         
         # Auxiliary Analytical Modules & Documentation
-        self.action2d_slicing.setText("📊 2D Plane Slicing")
+        self.action2d_slicing.setText("✂️ 2D Plane Slicing")
         self.actionNEB_Tool.setText("⛰️ NEB (Nudged Elastic Band) Tool")
         self.actionBDF_Viewer.setText("🎞️ BDF Player")
         # BDF
-        self.actionHelp.setText("❓ Manual")
-        self.actionCredits.setText("ℹ️ Credits & About")
+        self.actionHelp.setText("📘 Manual")
+        self.actionCredits.setText("⚖️ Credits & About")
 
         #Event connector
         self.actionsave_session.triggered.connect(self.save_session)
@@ -549,8 +550,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
          
         #
         self.autoscale.toggled.connect(self.autoscale_toggled)
-        self.input_v_min.editingFinished.connect(self.v_min_changed)
-        self.input_v_max.editingFinished.connect(self.v_max_changed)
+        self.input_v_min.editingFinished.connect(self.clim_changed)
+        self.input_v_max.editingFinished.connect(self.clim_changed)
         self.input_v_min.setText("")
         self.input_v_max.setText("")
         self.lineEdit.setText("") # system message
@@ -600,9 +601,13 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         if self.autoscale.isChecked() or self.input_v_min.text() == '' or self.input_v_max.text() == '':
             self.input_v_min.setText(str(round(v_min, 4)))
             self.input_v_max.setText(str(round(v_max, 4)))
+            self.v_min = float(v_min)
+            self.v_max = float(v_max)
         else:
             v_min=float(self.input_v_min.text())
             v_max=float(self.input_v_max.text())
+            self.v_min = v_min
+            self.v_max = v_max
         mesh_args = {
             "mesh":esp_mesh,
             "scalars":act_scalars,
@@ -612,6 +617,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             "smooth_shading":True
             }
         self.sargs["title"] = scalar_title
+        
+        self.sargs["color"] = self.sb_color
 
         if self.check_scalar_bar.isChecked():
             mesh_args["scalar_bar_args"] = self.sargs
@@ -650,16 +657,26 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.input_v_min.setReadOnly(is_checked)
         self.input_v_max.setReadOnly(is_checked)
 
-    def v_min_changed(self):
-        v_min=float(self.input_v_min.text())
-        v_max=float(self.input_v_max.text())
-        self.mesh_args['clim'] = [v_min, v_max]
-        self._redraw_and_render(self.data_, reset=False)
+    def clim_changed(self):
+        try:
+            v_min = float(self.input_v_min.text())
+            v_max = float(self.input_v_max.text())
+        except ValueError:
+            return # protect against invalid input
 
-    def v_max_changed(self):
-        v_min=float(self.input_v_min.text())
-        v_max=float(self.input_v_max.text())
-        self.mesh_args['clim'] = [v_min, v_max]
+        if v_min > v_max:
+            v_min, v_max = v_max, v_min
+            with QtCore.QSignalBlocker(self.input_v_min), QtCore.QSignalBlocker(self.input_v_max):
+                self.input_v_min.setText(str(round(v_min, 4)))
+                self.input_v_max.setText(str(round(v_max, 4)))
+        elif v_min == v_max:
+            v_max = v_min + 1e-4
+            with QtCore.QSignalBlocker(self.input_v_max):
+                self.c_max.setText(str(round(v_max, 4)))
+
+        self.min, self.max = v_min, v_max
+        self.mesh_args['clim'] = [self.min, self.max]
+
         self._redraw_and_render(self.data_, reset=False)
     
     # turn scalar_bar on/off
@@ -796,7 +813,11 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
 
         has_actions = False
         action_map = {}
-        
+
+        if len(self.plotter.scalar_bars) > 0:
+            action_map[menu.addAction("🖍️ Change Colobar Font Color")] = lambda: self._change_scalebar_font()
+            menu.addSeparator()  # Add boundary line separating sections
+            
         # SECTION 1: Orbital properties (Injected if an orbital layer is pierced)
         if is_orbital_hit:
             action_map[menu.addAction("🔮 Change Orbital Color")] = lambda: self._change_orbital_color(picked_actor)
@@ -946,6 +967,15 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             
         # Trigger an immediate graphical update pass
         self.plotter.render()
+
+    def _change_scalebar_font(self):
+        initial_color = QColor.fromRgbF(*self.sb_color)
+        color = QColorDialog.getColor(initial_color, self, "Select ScalarBar Text Color")
+        if not color.isValid():
+            return
+        self.sb_text_color = color.getRgbF()[:3]
+        self.sargs["color"] = self.sb_text_color
+        self._redraw_and_render(self.data_, reset=False)
 
     def _open_color_dialog(self, initial_color, title, target_type, actor=None):
         """Central method for opening the non-modal dialog."""
@@ -1172,6 +1202,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         atom_2 = local_atoms[2]
 
         z_matrix = xyz_to_mopac_zmat(xyz_string)
+        # bq is always put last in z-matrix, resulting click-order:
+        # dihedral-ref, angle-ref, bond-ref
+
         z_matrix = "\n".join(z_matrix.splitlines()[3:])
 
         old_name = self.data_.name
@@ -2402,6 +2435,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.ir_dialog = None
 
     def rest_file_select(self):
+        self.plotter.set_background("#19135BED")
+
         self.highlight_ids = []
         self.rosa_highlight_ids = []
         self.green_highlight_ids = []
@@ -2416,6 +2451,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.nics_mode = ''
         self.nics_plane = None
         self.nics_scalar = ''
+        self.sb_color = (0.5, 0.5, 0.5)
         
         # nics
         self.hide_bq.blockSignals(True)
@@ -3622,7 +3658,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.current_mode = 'nics'
         self.nics_mode = surf
 
-        nics_surf, scalar_title, self.min, self.max, nics_arrows = plot_nics_data(self.data_.atom_types[self.id], self.data_.atom_points[self.id], 
+        nics_surf, scalar_title, v_min, v_max, nics_arrows = plot_nics_data(self.data_.atom_types[self.id], self.data_.atom_points[self.id], 
                        surf, mode, self.data_.tensor_list, self.data_.nics_iso)
 
         
@@ -3630,7 +3666,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.nics_scalar = scalar_title
 
         title = f"NICS iso [ppm]" if mode == 'isotropic' else f"NICS {mode} [ppm]"
-        self.mesh_args = self.prep_esp(self.min, self.max, nics_surf, scalar_title, title)
+        self.mesh_args = self.prep_esp(v_min, v_max, nics_surf, scalar_title, title)
         mesh_args = self.mesh_args
         self.ESP_mesh = self.plotter.add_mesh(**mesh_args)
 
@@ -3679,7 +3715,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 self.plotter.add_mesh(mesh, smooth_shading=True, **args)
 
         scale = self.tensor_scaling.value()
-        visual_obj, self.min, self.max = plot_tensor(self.data_.atom_types[self.id], self.data_.atom_points[self.id], 
+        visual_obj, v_min, v_max = plot_tensor(self.data_.atom_types[self.id], self.data_.atom_points[self.id], 
                                     self.data_.tensor_list, self.rep_type, scale)
         meshes_to_combine = [mesh for mesh in visual_obj]
         
@@ -3691,7 +3727,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.nics_plane = tensor_surf
         self.nics_scalar = "NICS_Tensor"
 
-        self.mesh_args = self.prep_esp(self.min, self.max, self.nics_plane, self.nics_scalar, title)
+        self.mesh_args = self.prep_esp(v_min, v_max, self.nics_plane, self.nics_scalar, title)
         mesh_args = self.mesh_args
         self.ESP_mesh = self.plotter.add_mesh(**mesh_args)
 
@@ -7302,7 +7338,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                         name=object_colorbar, title=_title)
                     export_pov_mol(real_points, real_types, filename=path)
                     export_pov_esp(self.ESP_mesh, filename=path, object_name=object, 
-                        cmap_name=self.color, clim=[self.min, self.max])
+                        cmap_name=self.color, clim=[self.v_min, self.v_max])
                 else:
                     # Safe fallback for the molecule only
                     export_pov_header_mol_only(filename=path, object_name=object)
@@ -7541,7 +7577,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                     case "combined_esp":
                         cb_group = create_3d_colorbar_group(self.v_min, self.v_max, "ESP [a.u.]", self.color)
                     case "nics":
-                        cb_group = create_3d_colorbar_group(self.min, self.max, _title, self.color)
+                        cb_group = create_3d_colorbar_group(self.v_min, self.v_max, _title, self.color)
 
                 # If a valid colorbar group was created, add it to our off-screen plotter
                 if cb_group:
@@ -7947,7 +7983,6 @@ for cmap, opacity, clim etc., export options: mp4, glb, inc)
 #- save esp mesh in main.py (for replotting, only if grid is unchanged) --> solved
 #- implement button for FTIR --> solved
 #- load obv - append session or replace? --> solved
-- check CFOUR
 - create html multi-page manual --> started
 
 
@@ -8098,6 +8133,15 @@ completely different dataset
 #      are completely order-invariant and independent of each other.
 # ==============================================================================
 
+"""
+Bq Local Z-Matrix:
+Note on Atom Selection Order (Z-Matrix Bq Helper):
+Because the dummy probe (Bq) is appended as the final entry of the internal 
+Z-matrix, select the three reference atoms in reverse Z-matrix order:
+1. Dihedral reference atom --> 2. Angle reference atom --> 3. Bond reference atom 
+(closest anchor atom to the Bq probe).
+"""
+
 
 """
 =====================================================================
@@ -8157,7 +8201,7 @@ ORBVISTA GRAPHICAL USER INTERFACE (GUI) - MAIN MENU BAR STRUCTURE
    - Export Vibration Animation : Compiles and exports structure trajectories for vibrational modes
                           (*.mp4, *.glb, *.inc).
 
-5. ANALYSIS MENU (Geometric Paths & Scalar Field Processing)
+5. ADVANCED MENU (Geometric Paths & Scalar Field Processing)
    Advanced toolsets for evaluation, geometric navigation, and structural processing.
    - 2D Plane Slicing   : Provides dynamic clipping planes to inspect inside 3D scalar fields
                           (interactive Slicing planes for ESP, MO, Density, NICS with 3D and 2D Viewport).
