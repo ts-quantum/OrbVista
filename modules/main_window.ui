@@ -66,7 +66,7 @@
      <enum>QTabWidget::Rounded</enum>
     </property>
     <property name="currentIndex">
-     <number>0</number>
+     <number>1</number>
     </property>
     <widget class="QWidget" name="mol_editor">
      <attribute name="title">
@@ -590,6 +590,22 @@ Opacity %</string>
          <widget class="QLineEdit" name="input_v_min"/>
         </item>
        </layout>
+      </widget>
+      <widget class="QCheckBox" name="show_axes">
+       <property name="geometry">
+        <rect>
+         <x>0</x>
+         <y>120</y>
+         <width>92</width>
+         <height>20</height>
+        </rect>
+       </property>
+       <property name="text">
+        <string>Show Axes</string>
+       </property>
+       <property name="checked">
+        <bool>true</bool>
+       </property>
       </widget>
      </widget>
      <widget class="QLabel" name="label_tensor_scale">

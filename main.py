@@ -117,6 +117,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.plotter = QtInteractor(self.plot_widget) 
         self.plotter.set_background("#19135BED")
         self.plotter.add_axes()
+        self.show_axes.setChecked(True)
+        self.show_axes.toggled.connect(self.axes_toggled)
         self.plotter.theme.font.color = "#888888"
         
         # 3. Embed the plotter into the container layout.
@@ -310,7 +312,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         
         # Auxiliary Analytical Modules & Documentation
         self.action2d_slicing.setText("✂️ 2D Plane Slicing")
-        self.actionNEB_Tool.setText("⛰️ NEB (Nudged Elastic Band) Tool")
+        self.actionNEB_Tool.setText("🔗 NEB (Nudged Elastic Band) Tool")
         self.actionBDF_Viewer.setText("🎞️ BDF Player")
         # BDF
         self.actionHelp.setText("📘 Manual")
@@ -691,6 +693,14 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         except:
             None
 
+    # turn axes on/off
+    def axes_toggled(self, is_checked):
+        if is_checked:
+            self.plotter.add_axes()
+        else:
+            self.plotter.hide_axes()
+        self.plotter.render()
+        
 ######## Help and Credits
     def show_help(self):
         if not hasattr(self, 'help_win'):
@@ -4765,6 +4775,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
     def change_atom_clicked(self):
         count = len(self.highlight_ids)
         if count != 1:
+            self.lineEdit.setText(f"ℹ️ Select only one atom!")
             return
 
         # 1. retrieve the new element symbol from the GUI and get its atomic number
@@ -8003,7 +8014,7 @@ Roadmap for next Version:
 # SELECTION:
 # - LMB Click          : Select/Toggle target atom/fragment (Yellow - Level 1)
 # - SHIFT + LMB Click  : Select target geometry anchors/axis (Pink - Level 2)
-# - ENTER / SPACE / ESC: Clear all highlights & restore standard camera auto-zoom
+# - DoubleClick        : Clear all highlights & restore standard camera auto-zoom
 #
 # MANIPULATION (BUTTONS / COMBOBOXES):
 # - Delete Button      : Trims selected atoms from NumPy arrays instantly
@@ -8013,7 +8024,7 @@ Roadmap for next Version:
 #                        (If nothing selected, spawns unbound guest e.g. H2O at 0,0,0)
 # - Replace Frag       : substitutes selected atom by fragment (from listbox above)
 #
-# - Second Option      : 'Q'-RightClick Menu
+# - Second Option      : RightClick Menu
 #
 # - Key 'M' (Move)    : Free translation of Yellow fragment parallel to screen plane
 #                       optional: select (fix) one axis: x, y, z         
@@ -8132,9 +8143,8 @@ completely different dataset
 #    - Since all references point strictly to real atoms (Z > 0), stack entries
 #      are completely order-invariant and independent of each other.
 # ==============================================================================
-
 """
-Bq Local Z-Matrix:
+Additional Note for Local Bq Z-Matrix:
 Note on Atom Selection Order (Z-Matrix Bq Helper):
 Because the dummy probe (Bq) is appended as the final entry of the internal 
 Z-matrix, select the three reference atoms in reverse Z-matrix order:

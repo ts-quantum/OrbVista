@@ -1,44 +1,38 @@
-# OrbVista
+## OrbVista ##
 
-**OrbVista** is an advanced graphical suite for the interactive visualization and 
-volumetric analysis of Molecular Orbitals (MO), Electrostatic Potentials (ESP), 
-and Spin Densities. It serves as the visual bridge between computational chemistry 
-results and publication-quality rendering.
+OrbVista is an advanced cross-platform desktop suite for the interactive 3D 
+visualization, analysis, and rendering of quantum chemical data. It bridges 
+the gap between raw quantum chemical calculations and publication-grade 3D 
+graphics or animations.
 
-## Key Features
-- **Wide Format Support**: Load and visualize data from `.cube`, `.molden`, 
-  and `.fchk` files (with automatic Bohr-to-Angstrom conversion). GPAW cube files 
-  are also supported (band, density and ESP)
-- **Dynamic Property Mapping**: Project ESP or Spin Density onto electron density 
-  isosurfaces with customizable colormaps and automatic v-min/v-max scaling.
-- **Interactive UI**: 
-  - Manage multiple files in a synchronized session supporting also open-shell systems.
-  - Customize lobe colors and background settings via intuitive context menus.
-  - Dedicated **Grid Settings** for on-the-fly volumetric calculations.
-- **High-End Export**: 
-  - **POV-Ray**: Generates detailed `.inc` files for ray-traced imagery 
-    (including embedded scalebar logic).
-  - **Blender**: Exports .glb scenes along with separate colorbar objects for mapping.
-  - **Analysis**: Save calculated grids back to `.cube` format (including synchronized 
-    `.xyz` for ChimeraX).
+## Key Capabilities
 
-## Interface Overview
-- **File List**: Manage your computational results. Double-click to remove, 
-  single-click to focus.
-- **Orbital Tabs**: Browse Alpha and Beta orbitals directly from Molden/FCHK outputs.
-- **Property Controls**: Real-time adjustment of opacity, isolevels, and v_max/v_min 
-  scaling for mapping.
-- **Grid Settings**: Fine-tune your calculation resolution (n_x, n_y, n_z) and 
-  spatial padding.
+• Comprehensive Electronic & Magnetic Visualization: Inspect Molecular Orbitals 
+(MOs), Electrostatic Potentials (ESP), Electron & Spin Densities, and 3D Nucleus-Independent 
+Chemical Shift (NICS) fields and shielding tensors (ellipsoid, dumbbell, iso, zz).
+• Broad File & Software Compatibility:
+	• Natively reads .xyz, Z-matrix, .molden, .fchk, .cube (including GPAW / ASE 
+  grids), and pre-compiled BatchMol Data Files (.bdf).
+	• Parses log files and generates ready-to-run inputs for ORCA, NWChem, Psi4, PySCF, and MOPAC.
+• Built-in Molecule & Template Editor: Draw and modify organic and organometallic structures 
+from scratch, supported by an extensible molecular template database (*.obd).
 
-## Workflow & Integration
+• Specialized Analysis & Trajectory Tools:
+	• 2D Plane Slicing: Interactive cross-section inspection inside 3D scalar fields with synchronized 
+  3D and 2D viewports.
+	• NEB Helper Tool: Prepare Nudged Elastic Band inputs, synchronize atom ordering 
+  automatically, and generate linear TS guesses.
+	• BDF Player: Interactive physically-based rendering (PBR) trajectory player for .bdf files 
+  with direct export to MP4 video, Blender (.glb), and POV-Ray (.inc).
+• Persistent Workspaces (*.obv): Save, restore, and append complete sessions—including 
+camera settings, active meshes, and colormaps—in a compact binary format.
 
-### From QC to Visualization
-1. **Load**: Import your `molden` or `fchk` file via `App -> Load`.
-2. **Calculate**: Select the desired property (e.g., `Draw -> ESP molden`).
-3. **Analyze**: Adjust the isosurface and colormap (e.g., `turbo`, `hsv`, `coolwarm`).
-4. **Export**: Use `Export -> POV-Ray` or Export -> Blender' for professional rendering 
-or `Export -> MO Cube` for further analysis.
+## Documentation & User Manual
+
+For detailed installation instructions, step-by-step workflows, and full tool documentation, 
+please refer to the OrbVista User Manual:
+• Inside OrbVista: Open Help → 📖 Manual from the top menu bar.
+• Offline / Repository: See the bundled manual.pdf (or the manual/ directory) in this repository.
 
 ## Project Structure
 
@@ -51,15 +45,10 @@ or `Export -> MO Cube` for further analysis.
     ├── ex1               # orca example
     ├── ex2               # NWChem example
     ├── ex3               # Psi-4 example
+    ├── ex4               # Psi-4 example
 ├── /modules              # Core logic and UI components
-│   ├── draw.py           # functions required for plotting
-│   ├── export.py         # export routines
-│   ├── gui_ui.py         # main GUI python file
-│   ├── gui.ui            # main GUI raw ui file
-│   ├── grid.ui           # grid settings window ui file
-│   └── manual.html       # manual for help menu
-├── /screenshots          # 
-    ├── ...               # screenshots
+│   ├── ...               # 
+
 
 ## Examples & Tutorials
 
@@ -85,8 +74,8 @@ POV-Ray Team (2013). Persistence of Vision Raytracer (Version 3.7) [Computer sof
 ## Installation
 
 1. Clone the repository
-    git clone https://github.com
-    cd MolVista
+    git clone https://github.com/ts-quantum/OrbVista
+    cd OrbVista
 
 2. Install dependencies (using a VENV is recommended)
     pip install -r requirements.txt

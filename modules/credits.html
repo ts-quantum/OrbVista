@@ -1,58 +1,77 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
+<meta charset="UTF-8">
 <style>
     body { font-family: sans-serif; line-height: 1.5; color: #333; padding: 20px; }
-    h1 { color: #2c3e50; border-bottom: 2px solid #2c3e50; }
-    h2 { color: #2980b9; margin-top: 20px; }
-    .lib-section { margin-bottom: 15px; }
+    h1 { color: #2c3e50; border-bottom: 2px solid #2c3e50; padding-bottom: 5px; }
+    h2 { color: #2980b9; margin-top: 22px; }
+    .lib-section { margin-bottom: 12px; }
     .lib-name { font-weight: bold; color: #000; }
     .license { font-style: italic; font-size: 0.85em; color: #666; }
-    footer { margin-top: 30px; font-size: 0.8em; border-top: 1px solid #ccc; padding-top: 10px; }
+    footer { margin-top: 30px; font-size: 0.8em; border-top: 1px solid #ccc; padding-top: 10px; color: #555; }
 </style>
 </head>
 <body>
 
-<h1>Credits & Licenses</h1>
-<p>This application provides advanced 3D visualization and analysis for quantum chemical data.</p>
+<h1>OrbVista — Credits &amp; Licenses</h1>
+<p>OrbVista is a comprehensive 3D visualization and analysis suite for quantum chemical data, supporting MO, ESP, Spin-Density, and 3D NICS tensor analysis with advanced rendering and export capabilities.</p>
 
-<h2>Core Frameworks</h2>
+<h2>1. Core Quantum Chemistry &amp; Scientific Computing</h2>
 <div class="lib-section">
-    <span class="lib-name">PySide6:</span> Python bindings for the Qt cross-platform framework.<br>
-    <span class="license">License: LGPL v3</span>
-</div>
-
-<h2>Quantum Chemistry & Data</h2>
-<div class="lib-section">
-    <span class="lib-name">PySCF:</span> Python-based simulations of chemistry framework (SCF, DFT, GTO).<br>
-    <span class="license">License: Apache 2.0</span>
+    <span class="lib-name">PySCF:</span> Python-based simulations of chemistry framework (SCF, DFT, and GTO calculations).<br>
+    <span class="license">License: Apache License 2.0</span>
 </div>
 <div class="lib-section">
     <span class="lib-name">cclib:</span> Parser for quantum chemical log files.<br>
-    <span class="license">License: BSD 3-Clause</span>
+    <span class="license">License: BSD 3-Clause License</span>
 </div>
 <div class="lib-section">
-    <span class="lib-name">NumPy:</span> Fundamental package for scientific computing.<br>
-    <span class="license">License: BSD</span>
+    <span class="lib-name">NumPy &amp; SciPy:</span> Fundamental packages for numerical computing, interpolation, and scientific algorithms.<br>
+    <span class="license">License: BSD License</span>
+</div>
+<div class="lib-section">
+    <span class="lib-name">h5py:</span> Pythonic interface to the HDF5 binary data format.<br>
+    <span class="license">License: BSD License</span>
 </div>
 
-<h2>3. Visualization Engine</h2>
+<h2>2. Graphics &amp; User Interface</h2>
 <div class="lib-section">
-    <span class="lib-name">PyVista & VTK:</span> High-performance 3D visualization and mesh processing.<br>
-    <span class="license">License: MIT / BSD</span>
+    <span class="lib-name">PySide6 &amp; Qt WebEngine (PySide6-Addons):</span> Cross-platform Qt application framework and embedded browser engine.<br>
+    <span class="license">License: GNU LGPL v3</span>
 </div>
 <div class="lib-section">
-    <span class="lib-name">PyVistaQT:</span> Qt integration for PyVista interactors.<br>
-    <span class="license">License: MIT</span>
+    <span class="lib-name">PyVista &amp; VTK:</span> High-performance 3D visualization engine and mesh processing.<br>
+    <span class="license">License: MIT / BSD License</span>
 </div>
 <div class="lib-section">
-    <span class="lib-name">Matplotlib:</span> Generation of 2D plots and colormaps.<br>
-    <span class="license">License: PSF</span>
+    <span class="lib-name">PyVistaQt:</span> Qt integration for interactive PyVista 3D viewports.<br>
+    <span class="license">License: MIT License</span>
+</div>
+<div class="lib-section">
+    <span class="lib-name">Matplotlib:</span> Generation of 2D cross-section plots and scientific colormaps.<br>
+    <span class="license">License: PSF / BSD-compatible License</span>
+</div>
+
+<h2>3. Video Export &amp; System Utilities</h2>
+<div class="lib-section">
+    <span class="lib-name">imageio &amp; imageio-ffmpeg:</span> Video encoding and MP4 animation export (bundles FFmpeg).<br>
+    <span class="license">License: BSD 2-Clause License</span>
+</div>
+<div class="lib-section">
+    <span class="lib-name">psutil:</span> Cross-platform system and memory diagnostics.<br>
+    <span class="license">License: BSD License</span>
+</div>
+<div class="lib-section">
+    <span class="lib-name">pyperclip:</span> Cross-platform clipboard utilities.<br>
+    <span class="license">License: BSD 3-Clause License</span>
 </div>
 
 <footer>
-    <p><b>Legal Disclaimer:</b> THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM OR DAMAGES.</p>
-    <p>&copy; OrbVista 2026 - Distributed under the MIT License.</p>
+    <p><b>LGPL Compliance Notice:</b> In compliance with the GNU LGPL v3 (PySide6 / Qt WebEngine), the bundled Qt libraries are dynamically linked and may be replaced by the user in accordance with the LGPL terms.</p>
+    <p><b>Legal Disclaimer:</b> THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY.</p>
+    <p>&copy; 2026 OrbVista — Distributed under the <b>MIT License</b>. Source code available at <a href="https://github.com/ts-quantum/OrbVista">https://github.com/ts-quantum/OrbVista</a>.</p>
 </footer>
+
 </body>
 </html>

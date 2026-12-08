@@ -380,6 +380,10 @@ class Ui_MainWindow(object):
 
         self.gridLayout.addWidget(self.input_v_min, 1, 1, 1, 1)
 
+        self.show_axes = QCheckBox(self.groupBox_2)
+        self.show_axes.setObjectName(u"show_axes")
+        self.show_axes.setGeometry(QRect(0, 120, 92, 20))
+        self.show_axes.setChecked(True)
         self.label_tensor_scale = QLabel(self.dens)
         self.label_tensor_scale.setObjectName(u"label_tensor_scale")
         self.label_tensor_scale.setGeometry(QRect(280, 100, 91, 16))
@@ -859,7 +863,7 @@ class Ui_MainWindow(object):
 
         self.retranslateUi(MainWindow)
 
-        self.tabWidget.setCurrentIndex(0)
+        self.tabWidget.setCurrentIndex(1)
         self.stackedWidget.setCurrentIndex(1)
         self.mo_tab.setCurrentIndex(0)
 
@@ -951,6 +955,7 @@ class Ui_MainWindow(object):
         self.label_29.setText(QCoreApplication.translate("MainWindow", u"Clim Max", None))
         self.check_scalar_bar.setText(QCoreApplication.translate("MainWindow", u"Show Colorbar", None))
         self.autoscale.setText(QCoreApplication.translate("MainWindow", u"Autoscale", None))
+        self.show_axes.setText(QCoreApplication.translate("MainWindow", u"Show Axes", None))
         self.label_tensor_scale.setText(QCoreApplication.translate("MainWindow", u"Tensor Scaling", None))
         self.tabWidget.setTabText(self.tabWidget.indexOf(self.dens), QCoreApplication.translate("MainWindow", u"Settings", None))
         self.bounding_box.setText(QCoreApplication.translate("MainWindow", u"Bounding Box", None))

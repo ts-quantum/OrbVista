@@ -237,6 +237,9 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         self.autoscale.toggled.connect(self.autoscale_toggled)
         self.c_min.returnPressed.connect(self.c_min_changed)
         self.c_max.returnPressed.connect(self.c_max_changed)
+
+        self.show_axes.setChecked(True)
+        self.show_axes.toggled.connect(self.axes_toggled)
         
         # set default
         self.add_bd_plane.setAutoDefault(False)
@@ -1001,6 +1004,14 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         
             canvas.draw()
 #######
+    # turn axes on/off
+    def axes_toggled(self, is_checked):
+        if is_checked:
+            self.plotter.add_axes()
+        else:
+            self.plotter.hide_axes()
+        self.plotter.render()
+
     def cmap_changed(self, new_cmpa):
         self.c_map = new_cmpa
         self._redraw_and_render()

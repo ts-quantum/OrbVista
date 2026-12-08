@@ -17,7 +17,7 @@ CORE QUANTUM CHEMISTRY & DATA:
    (Used for SCF, DFT, and GTO orbital calculations)
 
 2. cclib (BSD 3-Clause License)
-   https://github.io
+   https://github.com/cclib/cclib
    (Used for parsing quantum chemical log files)
 
 3. h5py (BSD License)
@@ -29,7 +29,7 @@ CORE QUANTUM CHEMISTRY & DATA:
 
 GRAPHICS & USER INTERFACE:
 ------------------------------------------------------------
-5. PySide6 (GNU LGPL v3)
+5. PySide6, Qt WebEngine (PySide6-Addons) (GNU LGPL v3)
    https://qt.io
 
 6. PyVista & VTK (MIT / BSD License)
@@ -37,7 +37,7 @@ GRAPHICS & USER INTERFACE:
    (Core 3D rendering engine and mesh processing)
 
 7. PyVistaQT (MIT License)
-   https://github.com
+   https://github.com/pyvista/pyvistaqt
 
 8. Matplotlib (PSF/BSD compatible)
    https://matplotlib.org
@@ -45,21 +45,28 @@ GRAPHICS & USER INTERFACE:
 UTILITIES:
 ------------------------------------------------------------
 9. psutil (BSD License)
-   https://github.com
+   https://github.com/giampaolo/psutil/blob/master/LICENSE
 
-10. Click (BSD License)
-    https://palletsprojects.com
+10. imageio & imageio-ffmpeg (BSD 2-Clause License; bundles FFmpeg)
+
+11. pyperclip (BSD 3-Clause License)
 
 ------------------------------------------------------------
 DISTRIBUTION & SOURCE CODE:
 The source code for this application is available at:
 https://github.com/ts-quantum/OrbVista
 
-LEGAL DISCLAIMER:
-THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY 
-KIND, EXPRESS OR IMPLIED. IN NO EVENT SHALL THE AUTHORS OR 
-COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER 
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR 
-OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE 
-SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-============================================================
+## License Summary
+
+### This Project
+**OrbVista** is distributed under the **MIT License** (see the `LICENSE` file for details).
+
+### Third-Party Licenses
+This application bundles several third-party libraries. Their respective licenses (MIT, BSD, PSF, LGPL) are respected. In compliance with the **GNU LGPL v3** 
+(used by PySide6), users can replace or relink the bundled Qt/PySide6 libraries, and the source code of OrbVista is publicly available.
+
+## Disclaimer
+THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER 
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
