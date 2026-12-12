@@ -121,6 +121,14 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
         self.input_2_file.setCurrentIndex(-1)
         self.reordering_active[0] = self.reordering_active[1] = False
 
+        for btn in self.findChildren(QtWidgets.QPushButton):
+            btn.setAutoDefault(False)
+            btn.setDefault(False)
+            btn.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        if self.focusWidget() is not None:
+            self.focusWidget().clearFocus()
+        self.setFocus()
+
     def closeEvent(self, event):
         """
         Intercepts the native OS close event to cleanly dismantle VTK render pipelines

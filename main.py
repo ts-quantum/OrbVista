@@ -386,6 +386,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.show_atm_no.toggled.connect(self.show_atm_no_toggled)
 
         ## NICS
+        self.b_box_padding.valueChanged.connect(self.b_box_padding_changed)
         self.bounding_box.toggled.connect(self.bounding_box_changed)
         self.nics_ellipsoid_shell.clicked.connect(self.ellipsoid_shell_clicked)
         self.nics_dens.clicked.connect(self.nics_dens_clicked)
@@ -552,6 +553,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
          
         #
         self.autoscale.toggled.connect(self.autoscale_toggled)
+        self.autoscale.setChecked(False)
+        self.autoscale.setChecked(True)
         self.input_v_min.editingFinished.connect(self.clim_changed)
         self.input_v_max.editingFinished.connect(self.clim_changed)
         self.input_v_min.setText("")
@@ -656,8 +659,12 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self._redraw_and_render(self.data_, reset=False)
 
     def autoscale_toggled(self, is_checked):
-        self.input_v_min.setReadOnly(is_checked)
-        self.input_v_max.setReadOnly(is_checked)
+        if is_checked:
+            self.input_v_min.setReadOnly(True)
+            self.input_v_max.setReadOnly(True)
+        else:
+            self.input_v_min.setReadOnly(False)
+            self.input_v_max.setReadOnly(False)
 
     def clim_changed(self):
         try:
@@ -674,10 +681,10 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         elif v_min == v_max:
             v_max = v_min + 1e-4
             with QtCore.QSignalBlocker(self.input_v_max):
-                self.c_max.setText(str(round(v_max, 4)))
+                self.input_v_max.setText(str(round(v_max, 4)))
 
-        self.min, self.max = v_min, v_max
-        self.mesh_args['clim'] = [self.min, self.max]
+        self.v_min, self.v_max = v_min, v_max
+        self.mesh_args['clim'] = [self.v_min, self.v_max]
 
         self._redraw_and_render(self.data_, reset=False)
     
@@ -879,14 +886,28 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             action_map[menu.addAction("📑 Copy Group")] = lambda: self._copy_group(yellow, rosa)
         
         #### SECTION 5
+        keys = len(self.nics_stack) if self.nics_stack else 0
         selection = [int(self.data_.atom_types[self.id][i]) for i in yellow]
         bq_count = selection.count(0)
-        keys = len(list(self.nics_stack.keys()))
-        if (len(yellow) == 4 and bq_count == 1) or keys > 0:
+
+        is_stored_bq = (len(yellow) == 1 and self.nics_stack is not None and yellow[0] in self.nics_stack)
+        is_new_4_sel = (len(yellow) == 4 and bq_count == 1)
+
+        if is_stored_bq or is_new_4_sel or keys > 0:
             add_custom_section("🧲 Bq Position Helper")
-        if len(yellow) == 4 and bq_count == 1:
+
+        if is_stored_bq:
+            bq_idx = yellow[0]
+            entry = self.nics_stack[bq_idx]
+            ref_indices = [int(entry['ref_phi']), int(entry['ref_theta']), int(entry['ref_r'])]
+            # Nur die 3 Referenz-Atom-Indizes aus dem Stack-Eintrag holen:
+            new_yellow = list(ref_indices[:3]) + [bq_idx]
+            action_map[menu.addAction("✏️ Modify Local Z-Matrix in NICS-Stack")] = lambda: self._local_z_matrix(new_yellow)
+            action_map[menu.addAction("🗑️ Remove Selected Bq from NICS-Stack")] = lambda: self._remove_from_nics_stack(bq_idx)
+        elif is_new_4_sel:
             action_map[menu.addAction("✏️ Add Local Z-Matrix to NICS-Stack")] = lambda: self._local_z_matrix(yellow)
-        if keys > 0 :
+
+        if keys > 0:
             action_map[menu.addAction("📋 Copy NICS-Stack to Clipboard")] = lambda: self.copy_local_zmat()
             action_map[menu.addAction("💾 Write NICS-Stack as BatchMol Input")] = lambda: self.write_local_zmat()
             action_map[menu.addAction("🗑️ Clear NICS-Stack")] = lambda: self.reset_local_zmat()
@@ -895,7 +916,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         selected_action = menu.exec(QCursor.pos())      
         
         # Map out and fire corresponding dynamic callback from the dictionary
-        if selected_action in action_map:
+        if selected_action is None:
+            self.highlight_ids = yellow # reset yellow highlights
+        elif selected_action in action_map:
             action_map[selected_action]()
             
         # =====================================================================
@@ -974,10 +997,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 Qt.KeyboardModifier.NoModifier
             )
             qt_interactor_widget.mouseReleaseEvent(fake_release)
-            
         # Trigger an immediate graphical update pass
         self.plotter.render()
-
+        
     def _change_scalebar_font(self):
         initial_color = QColor.fromRgbF(*self.sb_color)
         color = QColorDialog.getColor(initial_color, self, "Select ScalarBar Text Color")
@@ -1345,6 +1367,27 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.data_.nics_stack = None
         self.dataset_dict[self.data_.name].nics_stack = None
         self.lineEdit.setText(f"🗑️ NICS Stack cleared")
+
+    def _remove_from_nics_stack(self, bq_idx):
+        if self.nics_stack and bq_idx in self.nics_stack:
+            del self.nics_stack[bq_idx]
+
+            # if Stack is now empty, reset completely
+            if len(self.nics_stack) == 0:
+                self.nics_stack = {}
+                self.data_.nics_stack = None
+                self.dataset_dict[self.data_.name].nics_stack = None
+            else:
+                self.data_.nics_stack = self.nics_stack
+                self.dataset_dict[self.data_.name].nics_stack = self.nics_stack
+
+            # clean highlights and render
+            self.highlight_ids = []
+            self.rosa_highlight_ids = []
+            self.green_highlight_ids = []
+            self.cyan_highlight_ids = []
+            self._redraw_and_render(self.data_) 
+            self.lineEdit.setText(f"🗑️ Removed Bq {bq_idx} from NICS-Stack")
 
 # end color change by right click
 
@@ -2426,8 +2469,16 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         # Mutate the Qt list model to remove the graphical row dynamically
         self.file_view.model().removeRow(index.row())
 
+        keys = list(self.dataset_dict.keys())
+        if len(keys) >0:
+            key = self.dataset_dict[keys[0]].name
+            self.set_file_focus(key)
+            txt = f"⚠️ Dataset '{item_name}' deleted, dataset '{key} selected"
+        else:
+            txt = f"⚠️ Dataset '{item_name}' deleted, create new Molecule to continue"
+
         if msg:
-            self.lineEdit.setText(f"⚠️ Dataset '{item_name}' deleted, select item to continue")
+            self.lineEdit.setText(txt)
         else:
             self.lineEdit.setText(f"⚠️ Z-Matrix editing canceled")
 
@@ -2511,7 +2562,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 pass # Falls es bereits im Hintergrund gelöscht wurde
             self.ir_dialog = None
 
-        self.fine_plane = self.scalar_title = self.min = self.max = None
+        self.fine_plane = self.scalar_title = self.v_min = self.v_max = None
         self.plotter.clear_actors()
 
     def file_select(self):
@@ -2886,6 +2937,10 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             visual_objects = draw_mol(data_.atom_points[id], data_.atom_types[id])
             for mesh, args in visual_objects:
                     plotter.add_mesh(mesh, smooth_shading=True, **args)
+            
+            if self.bounding_box.isChecked():
+                self.draw_bounding_box(self.plotter, self.data_.atom_points[self.id], self.data_.atom_types[self.id])
+            
             plotter.render()
         except Exception as e:
             self.lineEdit.setText(f"❌ Error {e}")
@@ -3068,6 +3123,11 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
 
 #### Save and Load Session
     def save_session(self):
+        keys = list(self.dataset_dict.keys())
+        if len(keys) == 0:
+            self.lineEdit.setText(f"⚠️ Empty Session cannot be saved")
+            return
+
         current = "my_session.obv"
         if self.session_name != None:
             current = self.session_name
@@ -3273,6 +3333,12 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             self.lineEdit.setText("🧹 Session cleared successfully. Workspace restored to a clean slate.")
 
 ###### NICS ######
+    def b_box_padding_changed(self):
+        if self.bounding_box.isChecked():
+            if not hasattr(self, 'data_') or self.data_ is None or self.data_ == [] or len(self.data_.atom_types[self.id])<2:
+                return  # Absolute failsafe: there is no molecule loaded!
+            self._redraw_and_render(self.data_)
+                    
     def draw_bounding_box(self, plotter, real_points, real_types):
         padding = self.b_box_padding.value()
 
@@ -3373,6 +3439,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
     def reset_plane_clicked(self):
         self.clear_bq()
         self.reset_bounding_plane_preview()
+        # remove yellow highlights
+        self.highlight_ids = []
+        self._redraw_and_render(self.data_) 
 
     def add_plane_clicked(self):
         self.clear_bq()
@@ -3563,6 +3632,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         bq_coords = ellipsoid_mesh.points
 
         self.add_bq(bq_coords)
+        self.lineEdit.setText(f"✅ Successfully generated {len(bq_coords)} Bq dummy atoms on ellipsoid shell!")
 
     def nics_dens_clicked(self):
         if not hasattr(self, 'orb_mesh') or not self.orb_mesh or self.orb_mesh[0] is None:
@@ -3575,7 +3645,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         self.clear_bq()
 
         self.add_bq(bq_coords)
-
+        self.lineEdit.setText(f"✅ Successfully generated {len(bq_coords)} Bq dummy atoms on Iso Surface!")
+        
         return
 #
     def volume_grid_clicked(self):
@@ -3612,6 +3683,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         bq_coords = global_grid_homogeneous[:, :3]
 
         self.add_bq(bq_coords)
+        self.lineEdit.setText(f"✅ Successfully generated 3D Grid with {len(bq_coords)} Bq dummy atoms")
 
 ##### NICS Plot
     def hide_bq_changed(self, checked):
@@ -3934,6 +4006,8 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 with open(file_path, 'w', encoding='utf-8') as f:
                     f.write(text_content)
                 dialog_window.accept()  # Close the popup safely upon successful write
+                self.lineEdit.setText(f"✅ Input file '{os.path.basename(file_path)}' successfully written")
+                
             except Exception as e:
                 QtWidgets.QMessageBox.critical(self, "Save Error", f"Could not save file:\n{str(e)}")
 
@@ -4627,17 +4701,26 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             else:
                 self.highlight_ids.append(picked_atom_idx)
 
-        if self.nics_stack is not None and len(list(self.nics_stack.keys())) > 0:
-            if len(self.highlight_ids) == 1 and self.data_.atom_types[self.id][self.highlight_ids] == 0:
-                self.green_highlight_ids = []
-                self.cyan_highlight_ids = []
-                self.rosa_highlight_ids = []
-                entry = self.nics_stack[self.highlight_ids[0]]
-                ref_indices = [int(entry['ref_phi']), int(entry['ref_theta']), int(entry['ref_r'])]
-                self.green_highlight_ids = [ref_indices[0]]
-                self.cyan_highlight_ids = [ref_indices[1]]
-                self.rosa_highlight_ids = [ref_indices[2]]
-        
+        if (
+            self.nics_stack
+            and len(self.highlight_ids) == 1
+            and self.data_ is not None
+        ):
+            sel_idx = int(self.highlight_ids[0])
+            atom_types = self.data_.atom_types[self.id]
+
+            if 0 <= sel_idx < len(atom_types) and int(atom_types[sel_idx]) == 0 and sel_idx in self.nics_stack:
+                entry = self.nics_stack[sel_idx]
+                ref_phi = int(entry['ref_phi'])
+                ref_theta = int(entry['ref_theta'])
+                ref_r = int(entry['ref_r'])
+
+                # Nur setzen, wenn alle 3 Referenzindizes im gültigen Bereich liegen
+                if all(0 <= idx < len(atom_types) for idx in (ref_phi, ref_theta, ref_r)):
+                    self.green_highlight_ids = [ref_phi]
+                    self.cyan_highlight_ids = [ref_theta]
+                    self.rosa_highlight_ids = [ref_r]
+
         self._redraw_and_render(self.data_)
 
         self.update_geometry_output()
@@ -7286,7 +7369,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             surf, v_min, v_max, act_sc = draw_spin_mapped(self.data_, iso_val=self.iso_value_m, 
                         nx=self.nx, ny=self.ny, nz=self.nz, padding=self.padding)
 
-            self.mesh_args = self.prep_esp(v_min, v_max, surf, act_sc, "SpinDens")
+            self.mesh_args = self.prep_esp(v_min, v_max, surf, act_sc, "SpinDens [e/bohr^3]")
             mesh_args = self.mesh_args
             self.ESP_mesh = self.plotter.add_mesh(**mesh_args)
         else:
@@ -7338,158 +7421,157 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             real_points = np.delete(real_points, temp, axis=0)
             real_types = np.delete(real_types, temp, axis=0)
 
-        match self.data_.type:
-            case 'nics':
-                if self.ESP_mesh is not None:
-                    _title = self.sargs.get("title", "Standard-Titel")
-                    export_pov_header_esp(filename=path, object_name=object, trans=0.66, name=object_colorbar)
-                    export_pov_header_mol(filename=path)
-                    export_pov_colorbar(filename=path, cmap_name=self.color, 
-                        clim=[self.min, self.max], height=2.0, radius=0.08, 
-                        name=object_colorbar, title=_title)
-                    export_pov_mol(real_points, real_types, filename=path)
-                    export_pov_esp(self.ESP_mesh, filename=path, object_name=object, 
-                        cmap_name=self.color, clim=[self.v_min, self.v_max])
-                else:
-                    # Safe fallback for the molecule only
-                    export_pov_header_mol_only(filename=path, object_name=object)
-                    export_pov_header_mol(filename=path)
-                    export_pov_mol(real_points, real_types, filename=path)
-                    export_mol_only(filename=path, object_name=object)
+        if self.data_.type == 'nics':
+            if self.ESP_mesh is not None:
+                _title = self.sargs.get("title", "Standard-Titel")
+                export_pov_header_esp(filename=path, object_name=object, trans=0.66, name=object_colorbar)
+                export_pov_header_mol(filename=path)
+                export_pov_colorbar(filename=path, cmap_name=self.color, 
+                    clim=[self.v_min, self.v_max], height=2.0, radius=0.08, 
+                    name=object_colorbar, title=_title)
+                export_pov_mol(real_points, real_types, filename=path)
+                export_pov_esp(self.ESP_mesh, filename=path, object_name=object, 
+                    cmap_name=self.color, clim=[self.v_min, self.v_max])
+            else:
+                # Safe fallback for the molecule only
+                export_pov_header_mol_only(filename=path, object_name=object)
+                export_pov_header_mol(filename=path)
+                export_pov_mol(real_points, real_types, filename=path)
+                export_mol_only(filename=path, object_name=object)
 
-            case 'xyz' | 'opt' | 'freq' | 'new' | 'new_unsaved':
+        if self.data_.type in  {'xyz' , 'opt' , 'freq' , 'new' , 'new_unsaved'}:
+            export_pov_header_mol_only(filename=path, object_name=object)
+            export_pov_header_mol(filename=path)
+            export_pov_mol(real_points, real_types, filename=path, is_gpaw=self.data_.is_gpaw)
+            export_mol_only(filename=path, object_name=object)
+        if self.data_.type in {"mo_cube" , "gpaw_band_cube"}:
+            # Initialize empty fallbacks to safely capture all states
+            mesh1 = pv.PolyData()
+            mesh2 = pv.PolyData()
+            # Check if the list exists and has elements to prevent IndexError
+            if hasattr(self, 'orb_mesh') and isinstance(self.orb_mesh, list):
+                if len(self.orb_mesh) > 0 and self.orb_mesh[0] is not None:
+                    mesh1 = self.orb_mesh[0]
+                if len(self.orb_mesh) > 1 and self.orb_mesh[1] is not None:
+                    mesh2 = self.orb_mesh[1]  # FIX: Corrected variable assignment to mesh2
+                export_pov_header_mo(filename=path, object_name=object, 
+                    trans=0.66, color_pos=self.color_pos, color_neg=self.color_neg)
+                export_pov_header_mol(filename=path)
+                export_pov_mol(real_points, real_types, filename=path, is_gpaw=self.data_.is_gpaw)
+                export_pov_mo(mesh1, mesh2, filename=path, object_name=object)
+            else:
                 export_pov_header_mol_only(filename=path, object_name=object)
                 export_pov_header_mol(filename=path)
                 export_pov_mol(real_points, real_types, filename=path, is_gpaw=self.data_.is_gpaw)
                 export_mol_only(filename=path, object_name=object)
-            case "mo_cube" | "gpaw_band_cube":
-                # Initialize empty fallbacks to safely capture all states
-                mesh1 = pv.PolyData()
-                mesh2 = pv.PolyData()
-                # Check if the list exists and has elements to prevent IndexError
-                if hasattr(self, 'orb_mesh') and isinstance(self.orb_mesh, list):
-                    if len(self.orb_mesh) > 0 and self.orb_mesh[0] is not None:
-                        mesh1 = self.orb_mesh[0]
-                    if len(self.orb_mesh) > 1 and self.orb_mesh[1] is not None:
-                        mesh2 = self.orb_mesh[1]  # FIX: Corrected variable assignment to mesh2
-                    export_pov_header_mo(filename=path, object_name=object, 
-                        trans=0.66, color_pos=self.color_pos, color_neg=self.color_neg)
-                    export_pov_header_mol(filename=path)
-                    export_pov_mol(real_points, real_types, filename=path, is_gpaw=self.data_.is_gpaw)
-                    export_pov_mo(mesh1, mesh2, filename=path, object_name=object)
-                else:
-                    export_pov_header_mol_only(filename=path, object_name=object)
-                    export_pov_header_mol(filename=path)
-                    export_pov_mol(real_points, real_types, filename=path, is_gpaw=self.data_.is_gpaw)
-                    export_mol_only(filename=path, object_name=object)
 
-            case "dens_cube" | "gpaw_dens_cube" | "esp_cube" | "gpaw_esp_cube":
-                # Initialize with empty fallbacks
-                mesh1 = pv.PolyData()
-                mesh2 = pv.PolyData()  # Density files typically only use one lobe
-                # Safe length check for the density mesh array
-                if hasattr(self, 'orb_mesh') and isinstance(self.orb_mesh, list) and len(self.orb_mesh) > 0:
-                    if self.orb_mesh[0] is not None:
-                        mesh1 = self.orb_mesh[0]
-                    export_pov_header_mo(filename=path, object_name=object, 
-                        trans=0.66, color_pos=self.color_pos, color_neg=self.color_neg)
-                    export_pov_header_mol(filename=path)
-                    export_pov_mol(real_points, real_types, filename=path, is_gpaw=self.data_.is_gpaw)
-                    export_pov_mo(mesh1, mesh2, filename=path, object_name=object)
-                else:
-                    export_pov_header_mol_only(filename=path, object_name=object)
-                    export_pov_header_mol(filename=path)
-                    export_pov_mol(real_points, real_types, filename=path, is_gpaw=self.data_.is_gpaw)
-                    export_mol_only(filename=path, object_name=object)
+        if self.data_.type in {"dens_cube" , "gpaw_dens_cube" , "esp_cube" , "gpaw_esp_cube"}:
+            # Initialize with empty fallbacks
+            mesh1 = pv.PolyData()
+            mesh2 = pv.PolyData()  # Density files typically only use one lobe
+            # Safe length check for the density mesh array
+            if hasattr(self, 'orb_mesh') and isinstance(self.orb_mesh, list) and len(self.orb_mesh) > 0:
+                if self.orb_mesh[0] is not None:
+                    mesh1 = self.orb_mesh[0]
+                export_pov_header_mo(filename=path, object_name=object, 
+                    trans=0.66, color_pos=self.color_pos, color_neg=self.color_neg)
+                export_pov_header_mol(filename=path)
+                export_pov_mol(real_points, real_types, filename=path, is_gpaw=self.data_.is_gpaw)
+                export_pov_mo(mesh1, mesh2, filename=path, object_name=object)
+            else:
+                export_pov_header_mol_only(filename=path, object_name=object)
+                export_pov_header_mol(filename=path)
+                export_pov_mol(real_points, real_types, filename=path, is_gpaw=self.data_.is_gpaw)
+                export_mol_only(filename=path, object_name=object)
 
-            case "molden":
-                if hasattr(self, "current_mode"):
-                    match self.current_mode:
-                        case "esp":
-                            # === CLEAN UNION ENFORCEMENT FOR ESP ===
-                            # Only write mesh data and colorbars if the surface actually exists.
-                            # This completely prevents AttributeErrors on self.v_min / self.v_max!
-                            if self.ESP_mesh is not None:
-                                export_pov_header_esp(filename=path, object_name=object, trans=0.66, name=object_colorbar)
-                                export_pov_header_mol(filename=path)
-                                export_pov_colorbar(filename=path, cmap_name=self.color, 
-                                    clim=[self.v_min, self.v_max], height=2.0, radius=0.08, 
-                                    name=object_colorbar, title="ESP [a.u.]")
-                                export_pov_mol(real_points, real_types, filename=path)
-                                export_pov_esp(self.ESP_mesh, filename=path, object_name=object, 
-                                    cmap_name=self.color, clim=[self.v_min, self.v_max])
-                            else:
-                                # Safe fallback for the molecule only
-                                export_pov_header_mol_only(filename=path, object_name=object)
-                                export_pov_header_mol(filename=path)
-                                export_pov_mol(real_points, real_types, filename=path)
-                                export_mol_only(filename=path, object_name=object)
-                                
-                        case "orbital":
-                            # === CLEAN UNION ENFORCEMENT FOR ORBITALS ===
-                            if hasattr(self, 'orb_mesh') and isinstance(self.orb_mesh, list) and len(self.orb_mesh) > 0:
-                                mesh1 = self.orb_mesh[0]
-                                mesh2 = self.orb_mesh[1] if len(self.orb_mesh) > 1 else pv.PolyData()
-                                export_pov_header_mo(filename=path, object_name=object, 
-                                    trans=0.66, color_pos=self.color_pos, color_neg=self.color_neg)
-                                export_pov_header_mol(filename=path)
-                                export_pov_mol(real_points, real_types, filename=path)
-                                export_pov_mo(mesh1, mesh2, filename=path, object_name=object)
-                            else:
-                                export_pov_header_mol_only(filename=path, object_name=object)
-                                export_pov_header_mol(filename=path)
-                                export_pov_mol(real_points, real_types, filename=path)
-                                export_mol_only(filename=path, object_name=object)
+        if self.data_.type == "molden":
+            if hasattr(self, "current_mode"):
+                match self.current_mode:
+                    case "esp":
+                        # === CLEAN UNION ENFORCEMENT FOR ESP ===
+                        # Only write mesh data and colorbars if the surface actually exists.
+                        # This completely prevents AttributeErrors on self.v_min / self.v_max!
+                        if self.ESP_mesh is not None:
+                            export_pov_header_esp(filename=path, object_name=object, trans=0.66, name=object_colorbar)
+                            export_pov_header_mol(filename=path)
+                            export_pov_colorbar(filename=path, cmap_name=self.color, 
+                                clim=[self.v_min, self.v_max], height=2.0, radius=0.08, 
+                                name=object_colorbar, title="ESP [a.u.]")
+                            export_pov_mol(real_points, real_types, filename=path)
+                            export_pov_esp(self.ESP_mesh, filename=path, object_name=object, 
+                                cmap_name=self.color, clim=[self.v_min, self.v_max])
+                        else:
+                            # Safe fallback for the molecule only
+                            export_pov_header_mol_only(filename=path, object_name=object)
+                            export_pov_header_mol(filename=path)
+                            export_pov_mol(real_points, real_types, filename=path)
+                            export_mol_only(filename=path, object_name=object)
                             
-                        case "spin":
-                            # === CLEAN UNION ENFORCEMENT FOR SPIN LOBES ===
-                            if hasattr(self, 'orb_mesh') and isinstance(self.orb_mesh, list) and len(self.orb_mesh) > 0:
-                                mesh1 = self.orb_mesh[0]
-                                mesh2 = self.orb_mesh[1] if len(self.orb_mesh) > 1 else pv.PolyData()
-                                export_pov_header_spin(filename=path, object_name=object, 
-                                    trans=0.66, color_pos=self.color_pos, color_neg=self.color_neg)
-                                export_pov_header_mol(filename=path)
-                                export_pov_mol(real_points, real_types, filename=path)
-                                export_pov_mo(mesh1, mesh2, filename=path, object_name=object)
-                            else:
-                                export_pov_header_mol_only(filename=path, object_name=object)
-                                export_pov_header_mol(filename=path)
-                                export_pov_mol(real_points, real_types, filename=path)
-                                export_mol_only(filename=path, object_name=object)
-                            
-                        case "spin-mapped":
-                            # === CLEAN UNION ENFORCEMENT FOR SPIN-MAPPED DATA ===
-                            if self.ESP_mesh is not None:
-                                export_pov_header_spin_mapped(filename=path, object_name=object, trans=0.66, name=object_colorbar)
-                                export_pov_header_mol(filename=path)
-                                export_pov_colorbar(filename=path, cmap_name=self.color, 
-                                    clim=[self.v_min, self.v_max], height=2.0, radius=0.08, name=object_colorbar, title="Spin Dens [a.u.]")
-                                export_pov_mol(real_points, real_types, filename=path)
-                                export_pov_esp(self.ESP_mesh, filename=path, object_name=object, 
-                                    cmap_name=self.color, clim=[self.v_min, self.v_max])
-                            else:
-                                export_pov_header_mol_only(filename=path, object_name=object)
-                                export_pov_header_mol(filename=path)
-                                export_pov_mol(real_points, real_types, filename=path)
-                                export_mol_only(filename=path, object_name=object)
+                    case "orbital":
+                        # === CLEAN UNION ENFORCEMENT FOR ORBITALS ===
+                        if hasattr(self, 'orb_mesh') and isinstance(self.orb_mesh, list) and len(self.orb_mesh) > 0:
+                            mesh1 = self.orb_mesh[0]
+                            mesh2 = self.orb_mesh[1] if len(self.orb_mesh) > 1 else pv.PolyData()
+                            export_pov_header_mo(filename=path, object_name=object, 
+                                trans=0.66, color_pos=self.color_pos, color_neg=self.color_neg)
+                            export_pov_header_mol(filename=path)
+                            export_pov_mol(real_points, real_types, filename=path)
+                            export_pov_mo(mesh1, mesh2, filename=path, object_name=object)
+                        else:
+                            export_pov_header_mol_only(filename=path, object_name=object)
+                            export_pov_header_mol(filename=path)
+                            export_pov_mol(real_points, real_types, filename=path)
+                            export_mol_only(filename=path, object_name=object)
+                        
+                    case "spin":
+                        # === CLEAN UNION ENFORCEMENT FOR SPIN LOBES ===
+                        if hasattr(self, 'orb_mesh') and isinstance(self.orb_mesh, list) and len(self.orb_mesh) > 0:
+                            mesh1 = self.orb_mesh[0]
+                            mesh2 = self.orb_mesh[1] if len(self.orb_mesh) > 1 else pv.PolyData()
+                            export_pov_header_spin(filename=path, object_name=object, 
+                                trans=0.66, color_pos=self.color_pos, color_neg=self.color_neg)
+                            export_pov_header_mol(filename=path)
+                            export_pov_mol(real_points, real_types, filename=path)
+                            export_pov_mo(mesh1, mesh2, filename=path, object_name=object)
+                        else:
+                            export_pov_header_mol_only(filename=path, object_name=object)
+                            export_pov_header_mol(filename=path)
+                            export_pov_mol(real_points, real_types, filename=path)
+                            export_mol_only(filename=path, object_name=object)
+                        
+                    case "spin-mapped":
+                        # === CLEAN UNION ENFORCEMENT FOR SPIN-MAPPED DATA ===
+                        if self.ESP_mesh is not None:
+                            export_pov_header_spin_mapped(filename=path, object_name=object, trans=0.66, name=object_colorbar)
+                            export_pov_header_mol(filename=path)
+                            export_pov_colorbar(filename=path, cmap_name=self.color, 
+                                clim=[self.v_min, self.v_max], height=2.0, radius=0.08, name=object_colorbar, title="Spin Dens [a.u.]")
+                            export_pov_mol(real_points, real_types, filename=path)
+                            export_pov_esp(self.ESP_mesh, filename=path, object_name=object, 
+                                cmap_name=self.color, clim=[self.v_min, self.v_max])
+                        else:
+                            export_pov_header_mol_only(filename=path, object_name=object)
+                            export_pov_header_mol(filename=path)
+                            export_pov_mol(real_points, real_types, filename=path)
+                            export_mol_only(filename=path, object_name=object)
 
-            case "combined_esp":
-                # === SAFE GUARD COMBINED COOPERATIVE CUBES ===
-                dens_data = self.data_
-                if self.ESP_mesh is not None:
-                    export_pov_header_esp(filename=path, object_name=object, trans=0.66, name=object_colorbar)
-                    export_pov_header_mol(filename=path)
-                    export_pov_colorbar(filename=path, cmap_name=self.color, 
-                            clim=[self.v_min,self.v_max], height=2.0, radius=0.08, name=object_colorbar, title="ESP [a.u.]" )
-                    export_pov_mol(dens_data.atom_points[0], dens_data.atom_types[0], filename=path, is_gpaw=self.data_.is_gpaw)
-                    export_pov_esp(self.ESP_mesh, filename=path, object_name=object, 
-                                cmap_name=self.color, clim=[self.v_min,self.v_max])  
-                else:
-                    export_pov_header_mol_only(filename=path, object_name=object)
-                    export_pov_header_mol(filename=path)
-                    # Notice we access index 0 directly to prevent crashes with array lengths
-                    export_pov_mol(dens_data.atom_points[0], dens_data.atom_types[0], filename=path, is_gpaw=self.data_.is_gpaw)
-                    export_mol_only(filename=path, object_name=object)
+        if self.current_mode == "combined_esp":
+            # === SAFE GUARD COMBINED COOPERATIVE CUBES ===
+            dens_data = self.data_
+            if self.ESP_mesh is not None:
+                export_pov_header_esp(filename=path, object_name=object, trans=0.66, name=object_colorbar)
+                export_pov_header_mol(filename=path)
+                export_pov_colorbar(filename=path, cmap_name=self.color, 
+                        clim=[self.v_min,self.v_max], height=2.0, radius=0.08, name=object_colorbar, title="ESP [a.u.]" )
+                export_pov_mol(dens_data.atom_points[0], dens_data.atom_types[0], filename=path, is_gpaw=self.data_.is_gpaw)
+                export_pov_esp(self.ESP_mesh, filename=path, object_name=object, 
+                            cmap_name=self.color, clim=[self.v_min,self.v_max])  
+            else:
+                export_pov_header_mol_only(filename=path, object_name=object)
+                export_pov_header_mol(filename=path)
+                # Notice we access index 0 directly to prevent crashes with array lengths
+                export_pov_mol(dens_data.atom_points[0], dens_data.atom_types[0], filename=path, is_gpaw=self.data_.is_gpaw)
+                export_mol_only(filename=path, object_name=object)
 
         self.lineEdit.setText(f"✅ POV-Ray export successful: Created '{raw_name}.inc'")
 
@@ -7506,7 +7588,13 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         # Export the main 3D molecular structure and active meshes
         
         if self.data_.type != 'nics':
+            self.plotter.hide_axes()
+            self.plotter.render()
             self.plotter.export_gltf(path)
+            if self.show_axes.isChecked():
+                self.plotter.add_axes()
+                self.plotter.render()
+
 
         else: # NICS Plot
             export_plotter = pv.Plotter(off_screen=True)
@@ -7514,7 +7602,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             visual_objects = draw_mol(
                 self.data_.atom_points[current_id], 
                 self.data_.atom_types[current_id], 
-                show_bq = self.show_bq,
+                show_bq = False, # no Bq Export!
                 show_atoms= True
             )
             for mesh, args in visual_objects:
@@ -7525,7 +7613,7 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
             if self.nics_mode == 'plane':
                 
                 # 1. Convert the StructuredGrid plane into a clean PolyData mesh
-                poly_plane = self.nics_plane.extract_surface()
+                poly_plane = self.nics_plane.extract_surface(algorithm='dataset_surface')
             
                 # 2. Compute the exact out-of-plane normal vector of your slice
                 # This ensures we extrude perfectly perpendicular to the plane angle!
@@ -7557,9 +7645,9 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
                 # 4. CRITICAL GRAPHICS TRICK: Invert the surface normal vectors by 180 degrees!
                 # This forces the mathematical front faces to point OUTWARDS into space, ensuring that 
                 # Blender correctly intercepts lighting rays on the outer shell rather than rendering it inside-out.
-                export_surface.flip_faces()
+                export_surface.flip_faces(inplace=True)
 
-            self.mesh_args = self.prep_esp(self.min, self.max, export_surface, self.nics_scalar, "NICS", remove=False)
+            self.mesh_args = self.prep_esp(self.v_min, self.v_max, export_surface, self.nics_scalar, "NICS", remove=False)
             mesh_args = self.mesh_args
             export_plotter.add_mesh(**mesh_args)
             export_plotter.export_gltf(path)
@@ -7571,23 +7659,22 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         cb_group = None
 
         cb_pl = pv.Plotter(off_screen=True)
-
         # === THE CONSISTENT FIX: Evaluate the true active data type directly ===
         if hasattr(self, 'data_') and self.data_ is not None:
             
             # Condition 1: Check if an ESP mesh is actually plotted and visible
             if hasattr(self, 'ESP_mesh') and self.ESP_mesh is not None:
                 
-                match self.data_.type:
-                    case "molden":
-                        if hasattr(self, "current_mode"):
-                            if self.current_mode == 'esp':
-                                cb_group = create_3d_colorbar_group(self.v_min, self.v_max, "ESP [a.u.]", self.color)
-                            elif self.current_mode == 'spin-mapped':
-                                cb_group = create_3d_colorbar_group(self.v_min, self.v_max, "Spin Dens [a.u.]", self.color)
-                    case "combined_esp":
+                if self.data_.type == 'molden':
+                    if hasattr(self, "current_mode"):
+                        if self.current_mode == 'esp':
+                            cb_group = create_3d_colorbar_group(self.v_min, self.v_max, "ESP [a.u.]", self.color)
+                        elif self.current_mode == 'spin-mapped':
+                            cb_group = create_3d_colorbar_group(self.v_min, self.v_max, "Spin Dens [a.u.]", self.color)
+                if hasattr(self, "current_mode"):
+                    if self.current_mode == "combined_esp":
                         cb_group = create_3d_colorbar_group(self.v_min, self.v_max, "ESP [a.u.]", self.color)
-                    case "nics":
+                    if self.current_mode == "nics":
                         cb_group = create_3d_colorbar_group(self.v_min, self.v_max, _title, self.color)
 
                 # If a valid colorbar group was created, add it to our off-screen plotter
@@ -7599,11 +7686,11 @@ class OrbVista(QtWidgets.QMainWindow, Ui_MainWindow):
         if cb_group:
             cb_pl.export_gltf(cb_path)
             cb_pl.close()
-            self.lineEdit.setText(f"✅ Blender Export successful: Created {os.path.basename(path)} and {os.path.basename(cb_path)}")
+            self.lineEdit.setText(f"✅ Blender Export successful: Created '{os.path.basename(path)}' and '{os.path.basename(cb_path)}'")
         else:
             # Clean up the off-screen plotter context to prevent memory leaks if no cb was drawn
             cb_pl.close()
-            self.lineEdit.setText(f"✅ Blender Export successful: Created {os.path.basename(path)}")
+            self.lineEdit.setText(f"✅ Blender Export successful: Created '{os.path.basename(path)}'")
 
     def export_cube(self):
         if not hasattr(self, 'grid') or self.grid is None:

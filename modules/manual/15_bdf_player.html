@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{title}</title>
+    <link rel="stylesheet" href="./src/style.css">
+    
+    <!-- Local Prism.js CSS core library for code theme visualization -->
+    <link rel="stylesheet" href="./src/prism_coy.css">
+    <!-- Include MathJax for beautiful chemical and mathematical formulas -->
+    <!-- MathJax Configuration: Enables single dollar signs $...$ for inline math -->
+    <script>
+        window.MathJax = {
+            tex: {
+                inlineMath: [['$', '$'], ['\\(', '\\)']]
+            }
+        };
+    </script>
+    <!-- Link directly to your local mathjax.js file -->
+    <script id="MathJax-script" async src="./src/tex-chtml.js"></script>
+    <!-- Include SmilesDrawer for inline molecule rendering -->
+    <script src="./src/smiles-drawer.js"></script>
+
+</head>
+<body>
+
+    <!-- Global Layout Top Header Bar -->
+    <div class="global-header">
+        <!-- ++++++++ Site Logo +++++++++++++++++++ -->
+        <img src="./media/logo.png" alt="Site Logo" class="app-logo">
+        <!-- ++++++++ Site Main Title +++++++++++++++++++ -->
+        <span class="app-title">OrbVista2 Manual</span>
+    </div>
+
+    <!-- Main Viewport Layout Component Flex Grid -->
+    <div class="app-layout">
+        <div class="sidebar">
+    <div class="sidebar-scroll-area">
+        <div class="sidebar-title">Navigation</div>
+        <div class="menu-category" onclick="toggleCategory('cat_general')"> Getting Started</div>
+        <div class="submenu" id="cat_general">
+            <a href="index.html" id="link-index">🏠 Introduction & Main Interface</a>
+            <a href="1_installation.html" id="link-1_installation">💿 Installation & Setup</a>
+        </div>
+        <div class="menu-category" onclick="toggleCategory('cat_editor')"> Molecule Editor</div>
+        <div class="submenu" id="cat_editor">
+            <a href="2_basic_editing.html" id="link-2_basic_editing">✏️ Basic Editing</a>
+            <a href="3_manipulation.html" id="link-3_manipulation">⚙️ Geometry Manipulation</a>
+            <a href="3b_copy.html" id="link-3b_copy">⧉ Fragment Copy & Paste (Clipboard)</a>
+            <a href="4_templates.html" id="link-4_templates">⌬ Templates & Template DB (*.obd)</a>
+        </div>
+        <div class="menu-category" onclick="toggleCategory('cat_files')"> File Handling & Sessions</div>
+        <div class="submenu" id="cat_files">
+            <a href="5_file_listbox.html" id="link-5_file_listbox">📂 FileSelect Listbox & Multi-File Handling</a>
+            <a href="6_sessions.html" id="link-6_sessions">💾 Sessions (*.obv)</a>
+        </div>
+        <div class="menu-category" onclick="toggleCategory('cat_plot')"> 3D Plotting & Export</div>
+        <div class="submenu" id="cat_plot">
+            <a href="7_esp_colormaps.html" id="link-7_esp_colormaps">🎨 Orbitals & Colormaps</a>
+            <a href="8_blender_povray.html" id="link-8_blender_povray">🎬 Blender (.glb) & POV-Ray (.inc) Export</a>
+            <a href="9_vib_animation.html" id="link-9_vib_animation">〰️ Vibration Animation Export</a>
+        </div>
+        <div class="menu-category" onclick="toggleCategory('cat_export')"> NICS Workflow</div>
+        <div class="submenu" id="cat_export">
+            <a href="10_nics_input.html" id="link-10_nics_input">🕸️ NICS Surface Mapping Input & Volume Grid</a>
+            <a href="10b_nics_bqzmat.html" id="link-10b_nics_bqzmat">📍 NICS Single Point Positioning</a>
+            <a href="11_nics_visualization.html" id="link-11_nics_visualization">🧲 NICS Surface Mapping</a>
+            <a href="11b_nics_tensor.html" id="link-11b_nics_tensor">🛡 3D Shielding Tensors</a>
+        </div>
+        <a href="12_cat_qc_prep.html" id="link-12_cat_qc_prep">QC Input Preparation</a>
+        <div class="menu-category" onclick="toggleCategory('cat_advanced')"> Advanced Tools</div>
+        <div class="submenu" id="cat_advanced">
+            <a href="13_2d_slicing.html" id="link-13_2d_slicing">✂️ 2D Plane Slicing</a>
+            <a href="14_neb_tool.html" id="link-14_neb_tool">🔗 NEB Helper Tool</a>
+            <a href="15_bdf_player.html" id="link-15_bdf_player">🎞️ BDF Player & Trajectory Export</a>
+        </div>
+    </div>
+    <div class="sidebar-legal-area">
+    </div>
+</div>
+
+        <div class="main-content">
+    <h1>🎞️ BDF Player & Trajectory Export</h1>
+    <p class="running-text">The <b>BDF Player</b>—opened via <b>Advanced &rarr; 🎞️ BDF Player</b>—is the interactive trajectory viewer and animation engine of the <b>OrbVista</b> suite. All <i>*.bdf</i> files currently loaded in the main window are automatically transferred into the player.</p>
+    <img src="./media/15_bdf_1.jpg" alt="BDF Player" class="responsive-img">
+    <p class="running-text">Integration with BatchMol:
+- <b>Bridge to BatchMol:</b> <b>BatchMol</b> is the automated high-throughput processing engine of the <b>OrbVista</b> suite, designed for the 3D analysis of quantum chemical reaction trajectories (such as IRC pathways). It processes sequences of <i>.molden</i>, <i>.fchk</i>, or quantum chemistry log files (<i>.out</i> / <i>.log</i>) to track <b>molecular orbitals (with automatic phase stabilization)</b>, <b>electrostatic potentials (ESP)</b>, <b>spin densities</b>, and <b>3D Nucleus-Independent Chemical Shift (NICS) fields and shielding tensors</b> across every reaction step, storing the pre-computed grids in compact binary <b>BatchMol Data Files</b> (<i>*.bdf</i>).
+- <b>Key Advantages in OrbVista:</b>
+  * Render smooth trajectory animations directly as <i>.mp4</i> videos without requiring Blender or POV-Ray.
+  * Re-export existing trajectories to Blender or POV-Ray at any time with updated colormaps, color limits (Clim), opacity, or tensor representations—without re-running volumetric grid calculations.
+
+Supported Data &amp; Adjustable vs. Fixed Parameters:
+- <b>Molecular Orbitals &amp; Pure Spin Density:</b> View and animate pre-computed orbital or spin-density lobes across the trajectory; customize phase colors, opacity, and PBR material properties <i>(orbital index and volumetric grid settings are fixed during BatchMol compilation)</i>.
+- <b>Mapped ESP &amp; Mapped Spin Density:</b> Freely adjust the <b>Colormap</b>, <b>Clim Min/Max</b>, and <b>Opacity</b> in real time <i>(density isovalue and grid resolution are fixed in the .bdf archive)</i>.
+- <b>NICS Surfaces &amp; 3D Shielding Tensors:</b> Switch dynamically between <b>isotropic</b> and directional <b>NICS<sub>zz</sub></b> surfaces, or toggle 3D tensor glyphs between <b>Ellipsoid</b> and <b>Dumbbell</b> while adjusting tensor scaling, colormap, Clim, and opacity <i>(the underlying Bq probe grid arrangement is fixed)</i>.
+
+Window Layout &amp; Context-Adaptive Controls:
+- <b>Left Panel (Navigation &amp; Playback):</b> Lists all loaded <i>.bdf</i> datasets and their individual trajectory/IRC steps. Use the <b>Play / Pause</b> button to animate the reaction pathway and toggle <b>Show Axes</b> (checked by default) to display or hide orientation axes.
+- <b>Top Control Bar (Context-Adaptive):</b>
+  * <b>Permanent Controls:</b> <b>Surface Properties</b> (<i>Opacity</i>, <i>Metallic</i>, and <i>Roughness</i>—applied live and during MP4 export) and <b>Video Export</b> settings (<i>Framerate</i> and <i>Video Quality</i>).
+  * <b>Color Map Properties (Mapped Plots Only):</b> Automatically appears for NICS, ESP, and Mapped Spin datasets to control <b>Autoscale</b>, <b>Show Colorbar</b>, <b>Clim Min/Max</b>, and <b>Colormap</b>.
+  * <b>NICS Section (NICS Datasets Only):</b> Displays the stored Bq grid type (read-only) and provides live switches between <b>iso / zz</b> (surfaces) or <b>Ellipsoid / Dumbbell</b> plus <b>Tensor Scaling</b> (tensors).
+- <b>Right-Click Context Menu (3D Viewport):</b> Access <b>Change Background</b>, <b>Change Colorbar Font Color</b>, <b>Save / Copy Image</b>, <b>Export MP4</b>, <b>Export Blender</b>, and <b>Export POV-Ray</b>.
+
+Animation Export Workflows:
+
+1. Direct Video Export (*.mp4):
+- Orient the molecule in the 3D viewport and configure the background, colorbar, framerate, and video quality.
+- Right-click in the viewport and select <b>Export MP4</b> to render the trajectory directly to video.</p>
+
+                <video controls class="responsive-video">
+                    <source src="./media/15_bdf_1.webm" type="video/mp4">
+                </video>
+
+                <video controls class="responsive-video">
+                    <source src="./media/15_bdf_2.webm" type="video/mp4">
+                </video>
+
+                <video controls class="responsive-video">
+                    <source src="./media/15_bdf_3.webm" type="video/mp4">
+                </video>
+    <p class="running-text">2. Blender Trajectory Export (*.glb + Python Setup Script):
+- Exports all trajectory frames into a single binary glTF file (<i>filename.glb</i>), accompanied by a separate scalar colorbar mesh (<i>filename_scalebar.glb</i>, for mapped plots) and an automation script (<i>filename_import_and_animate.py</i>; usage instructions are included in the script header).
+- <b>Step-by-Step Blender Workflow:</b>
+  1. <i>(Optional for Mapped Plots):</i> Open <i>filename_import_and_animate.py</i> in a text editor and adjust the material parameters (<b>Opacity</b>, <b>Emission</b>, and <b>Metallic</b>) in the header before running the script.
+  2. Import <i>filename.glb</i> (and <i>filename_scalebar.glb</i>, if present) into your Blender scene (<b>do not</b> move, rotate, or scale any imported molecule meshes beforehand).
+  3. Open <i>filename_import_and_animate.py</i> in Blender's <b>Scripting</b> tab and run it.
+- <b>Key Animation &amp; Shader Controls Created by the Script:</b>
+  * <b>TRAJECTORY_CONTROL (Empty):</b> Always use this parent controller object to move, rotate, or scale the entire animated trajectory simultaneously across your scene (never transform individual frame meshes).
+  * <b>Global Material Linking (MASTER_Molecule &amp; Orbital Materials):</b> If your Blender template contains <b>MASTER_Molecule</b> (and corresponding orbital/surface master materials), the script links all frames to them so you can update shader properties and orbital colors globally across the entire animation (missing master materials are skipped safely without errors).
+  * <b>Retaining CPK / Mapped Colors:</b> To preserve vertex colors on <i>MASTER_Molecule</i> or mapped surfaces, connect a <b>Color Attribute</b> node to the <b>Base Color</b> (and optionally <b>Emission Color</b>) of the <b>Principled BSDF</b> shader in Blender's Shader Editor.
+
+3. POV-Ray Sequence Export (*.inc):
+- Generates a self-contained include file (<i>filename.inc</i>) that can be loaded into any master POV-Ray scene via <i>#include "filename.inc"</i>.
+- <b>Frame Array &amp; Colorbar Objects:</b> Stores all trajectory frames inside an indexed object array (<i>filename[K]</i>) for clock-driven animation sweeps (e.g., <i>K = clock</i>), alongside the corresponding scalar colorbar object for mapped plots.
+- <b>Customizable Header:</b> Exposes clean variables at the top of the <i>.inc</i> file to customize atom/bond radii, transparencies, and surface finishes directly in POV-Ray.</p>
+</div>
+
+    </div>
+
+    <!-- Core asset runtime engine script components execution -->
+    <script src="./src/prism_coy.js"></script>
+
+    
+    <!-- UI State Navigation Menu Interactivity Handling Engine -->
+    <script>
+        function toggleCategory(id) {
+            var submenu = document.getElementById(id);
+            var currentDisplay = window.getComputedStyle(submenu).display;
+            
+            if (currentDisplay === "flex" || currentDisplay === "block") {
+                submenu.style.display = "none";
+                localStorage.setItem(id, "closed");
+            } else {
+                submenu.style.display = "flex";
+                localStorage.setItem(id, "open");
+            }
+        }
+
+        document.addEventListener("DOMContentLoaded", function() {
+            // 1. Restore Sidebar State
+            var submenus = document.querySelectorAll('.submenu');
+            submenus.forEach(function(submenu) {
+                var state = localStorage.getItem(submenu.id);
+                if (state === "closed") submenu.style.display = "none";
+                else submenu.style.display = "flex";
+            });
+
+            // 2. Inline SMILES & Reaction Parser (HTML-Entity, Arrow & Plus Safe)
+            if (typeof SmilesDrawer !== 'undefined') {
+                var uniqueCounter = 0;
+                
+                // Helper function to build a single canvas string
+                function makeCanvas(smiles, prefix) {
+                    uniqueCounter++;
+                    let cleanSmiles = smiles.trim();
+                    let id = "inline-smiles-" + prefix + "-" + uniqueCounter;
+                    return '<canvas id="' + id + '" data-inline-smiles="' + cleanSmiles + '" class="inline-molecule"></canvas>';
+                }
+
+                // FIXED: Added 'td' so the parser inspects scientific table cells as well!
+                document.querySelectorAll('.running-text, td').forEach(function(paragraph) {
+                    let textContent = paragraph.innerHTML;
+                    let parts = textContent.split("[smiles:");
+                    
+                    if (parts.length > 1) {
+                        let newHtml = parts.slice(0, 1).join(""); 
+                        
+                        for (let i = 1; i < parts.length; i++) {
+                            let chunk = parts[i]; 
+                            let endIdx = chunk.indexOf("]");
+                            
+                            let raw_smiles_code = chunk.substring(0, endIdx);
+                            let remainingText = chunk.substring(endIdx + 1);
+                            
+                            // Clean HTML entities (convert &gt; back to >)
+                            let smiles_code = raw_smiles_code.split("&gt;").join(">");
+                            smiles_code = smiles_code.split("&lt;").join("<");
+                            
+                            let injection = "";
+                            
+                            // Check if it's a reaction containing ">>"
+                            if (smiles_code.includes(">>")) {
+                                let reactionParts = smiles_code.split(">>");
+                                let reactantPart = reactionParts.slice(0, 1).join("");
+                                let productPart = reactionParts.slice(1, 2).join("");
+                                
+                                // Process Reactants (check for a free "+")
+                                let reactantBlock = "";
+                                if (reactantPart.includes("+") && !reactantPart.includes("[") && !reactantPart.includes("]")) {
+                                    let items = reactantPart.split("+");
+                                    let subCanvases = [];
+                                    for(let j=0; j<items.length; j++) {
+                                        subCanvases.push(makeCanvas(items[j], "re-a"));
+                                    }
+                                    reactantBlock = subCanvases.join('<span class="reaction-operator">+</span>');
+                                } else {
+                                    reactantBlock = makeCanvas(reactantPart, "re-a");
+                                }
+                                
+                                // Process Products (check for a free "+")
+                                let productBlock = "";
+                                if (productPart.includes("+") && !productPart.includes("[") && !productPart.includes("]")) {
+                                    let items = productPart.split("+");
+                                    let subCanvases = [];
+                                    for(let j=0; j<items.length; j++) {
+                                        subCanvases.push(makeCanvas(items[j], "re-b"));
+                                    }
+                                    productBlock = subCanvases.join('<span class="reaction-operator">+</span>');
+                                } else {
+                                    productBlock = makeCanvas(productPart, "re-b");
+                                }
+                                
+                                injection = reactantBlock + '<span class="reaction-arrow">➔</span>' + productBlock;
+                                
+                            } else if (smiles_code.includes("+") && !smiles_code.includes("[") && !smiles_code.includes("]")) {
+                                // Standalone list of molecules separated by a plus (outside reactions)
+                                let items = smiles_code.split("+");
+                                let subCanvases = [];
+                                for(let j=0; j<items.length; j++) {
+                                    subCanvases.push(makeCanvas(items[j], "mo"));
+                                }
+                                injection = subCanvases.join('<span class="reaction-operator">+</span>');
+                            } else {
+                                // Regular standalone single molecule
+                                injection = makeCanvas(smiles_code, "mo");
+                            }
+                            
+                            newHtml += injection + remainingText;
+                        }
+                        paragraph.innerHTML = newHtml;
+                    }
+                });
+
+                // 3. Dynamically measure, scale and render each canvas node proportionally
+                document.querySelectorAll('canvas[data-inline-smiles]').forEach(function(canvas) {
+                    let code = canvas.getAttribute('data-inline-smiles');
+                    
+                    let baseLength = code.length;
+                    let ringCount = (code.split("1").length - 1) + (code.split("2").length - 1);
+                    let branchCount = (code.split("(").length - 1) + (code.split(")").length - 1);
+                    let effectiveLength = baseLength - (ringCount * 0.8) - (branchCount * 0.5);
+                    
+                    let calculatedWidth = Math.max(55, Math.min(180, effectiveLength * 7 + 28));
+                    
+                    let scaleFactor = 3;
+                    canvas.width = calculatedWidth * scaleFactor;
+                    canvas.height = 48 * scaleFactor;
+                    
+                    canvas.style.width = calculatedWidth + "px";
+                    canvas.style.height = "48px";
+                    
+                    let localDrawer = new SmilesDrawer.Drawer({ 
+                        width: calculatedWidth * scaleFactor, 
+                        height: 48 * scaleFactor, 
+                        bondThickness: 1.2 * scaleFactor, 
+                        fontSizeLarge: 11 * scaleFactor,  
+                        fontSizeSmall: 7 * scaleFactor,
+                        compactNotations: true 
+                    });
+                    
+                    SmilesDrawer.parse(code, function(tree) {
+                        localDrawer.draw(tree, canvas.id, 'light', false);
+                    });
+                });
+            }
+        });
+    </script>
+</body>
+</html>

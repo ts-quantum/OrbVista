@@ -235,6 +235,8 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
         
         self.clip.valueChanged.connect(self.clip_changed)
         self.autoscale.toggled.connect(self.autoscale_toggled)
+        self.autoscale.setChecked(False)
+        self.autoscale.setChecked(True) 
         self.c_min.returnPressed.connect(self.c_min_changed)
         self.c_max.returnPressed.connect(self.c_max_changed)
 
@@ -779,7 +781,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
                 if self.scalar_title in valid_titles:     
                     # === THE DEFINITIVE 3D EXTRUSION BALANCER FOR GLTF ===
                     # 1. Convert the StructuredGrid plane into a clean PolyData mesh
-                    poly_plane = self.fine_plane.extract_surface()
+                    poly_plane = self.fine_plane.extract_surface(algorithm="dataset_surface")
                     
                     # 2. Compute the exact out-of-plane normal vector of your slice
                     # This ensures we extrude perfectly perpendicular to the plane angle!
@@ -1971,7 +1973,7 @@ class two_d_slicing(QtWidgets.QDialog, Ui_Form):
 # CORE CLIP (%) FUNCTIONALITY & MATHEMATICAL ENGINE:
 # - Purpose: 
 #   The "Core Clip (%)" spinbox provides a surgical filtering mechanic specifically 
-#   designed for Electrostatic Potentials (ESP) and Electron Densities (RHO). Near the 
+#   designed for Electrostatic Potentials (ESP). Near the 
 #   atomic centers, the positive nuclear charge spikes sharply towards infinity, 
 #   completely overwhelming the color gradients of the chemical valence environment.
 #

@@ -30,7 +30,7 @@
         <!-- ++++++++ Site Logo +++++++++++++++++++ -->
         <img src="./media/logo.png" alt="Site Logo" class="app-logo">
         <!-- ++++++++ Site Main Title +++++++++++++++++++ -->
-        <span class="app-title">HTML Example Project</span>
+        <span class="app-title">OrbVista2 Manual</span>
     </div>
 
     <!-- Main Viewport Layout Component Flex Grid -->
@@ -38,15 +38,42 @@
         <div class="sidebar">
     <div class="sidebar-scroll-area">
         <div class="sidebar-title">Navigation</div>
-        <div class="menu-category" onclick="toggleCategory('cat_general')">📁 General</div>
+        <div class="menu-category" onclick="toggleCategory('cat_general')"> Getting Started</div>
         <div class="submenu" id="cat_general">
-            <a href="index.html" id="link-index">📝 Introduction</a>
-            <a href="1_features.html" id="link-1_features">🚀 Features and Functions</a>
+            <a href="index.html" id="link-index">🏠 Introduction & Main Interface</a>
+            <a href="1_installation.html" id="link-1_installation">💿 Installation & Setup</a>
         </div>
-        <div class="menu-category" onclick="toggleCategory('cat_qc')">📁 Molecule Editor</div>
-        <div class="submenu" id="cat_qc">
-            <a href="2_basic_editing.html" id="link-2_basic_editing">🛠️ Basic Editing</a>
-            <a href="3_templates.html" id="link-3_templates">⌬ Templates</a>
+        <div class="menu-category" onclick="toggleCategory('cat_editor')"> Molecule Editor</div>
+        <div class="submenu" id="cat_editor">
+            <a href="2_basic_editing.html" id="link-2_basic_editing">✏️ Basic Editing</a>
+            <a href="3_manipulation.html" id="link-3_manipulation">⚙️ Geometry Manipulation</a>
+            <a href="3b_copy.html" id="link-3b_copy">⧉ Fragment Copy & Paste (Clipboard)</a>
+            <a href="4_templates.html" id="link-4_templates">⌬ Templates & Template DB (*.obd)</a>
+        </div>
+        <div class="menu-category" onclick="toggleCategory('cat_files')"> File Handling & Sessions</div>
+        <div class="submenu" id="cat_files">
+            <a href="5_file_listbox.html" id="link-5_file_listbox">📂 FileSelect Listbox & Multi-File Handling</a>
+            <a href="6_sessions.html" id="link-6_sessions">💾 Sessions (*.obv)</a>
+        </div>
+        <div class="menu-category" onclick="toggleCategory('cat_plot')"> 3D Plotting & Export</div>
+        <div class="submenu" id="cat_plot">
+            <a href="7_esp_colormaps.html" id="link-7_esp_colormaps">🎨 Orbitals & Colormaps</a>
+            <a href="8_blender_povray.html" id="link-8_blender_povray">🎬 Blender (.glb) & POV-Ray (.inc) Export</a>
+            <a href="9_vib_animation.html" id="link-9_vib_animation">〰️ Vibration Animation Export</a>
+        </div>
+        <div class="menu-category" onclick="toggleCategory('cat_export')"> NICS Workflow</div>
+        <div class="submenu" id="cat_export">
+            <a href="10_nics_input.html" id="link-10_nics_input">🕸️ NICS Surface Mapping Input & Volume Grid</a>
+            <a href="10b_nics_bqzmat.html" id="link-10b_nics_bqzmat">📍 NICS Single Point Positioning</a>
+            <a href="11_nics_visualization.html" id="link-11_nics_visualization">🧲 NICS Surface Mapping</a>
+            <a href="11b_nics_tensor.html" id="link-11b_nics_tensor">🛡 3D Shielding Tensors</a>
+        </div>
+        <a href="12_cat_qc_prep.html" id="link-12_cat_qc_prep">QC Input Preparation</a>
+        <div class="menu-category" onclick="toggleCategory('cat_advanced')"> Advanced Tools</div>
+        <div class="submenu" id="cat_advanced">
+            <a href="13_2d_slicing.html" id="link-13_2d_slicing">✂️ 2D Plane Slicing</a>
+            <a href="14_neb_tool.html" id="link-14_neb_tool">🔗 NEB Helper Tool</a>
+            <a href="15_bdf_player.html" id="link-15_bdf_player">🎞️ BDF Player & Trajectory Export</a>
         </div>
     </div>
     <div class="sidebar-legal-area">
@@ -54,9 +81,56 @@
 </div>
 
         <div class="main-content">
-    <h1>🛠️ Basic Editing</h1>
-    <p class="running-text">[Error: Text file './content/2_basic_editing.txt' not found!]</p>
-    <img src="./media/editor.jpg" alt="editor image" class="responsive-img">
+    <h1>✏️ Basic Editing</h1>
+    <p class="running-text">Upon startup, <b>OrbVista</b> opens with an empty 3D viewport and the <b>Molecule Editor</b> tab active.</p>
+    <img src="./media/2_startup.jpg" alt="Molecule Editor" class="responsive-img">
+    <p class="running-text"><b>Workspace & Molecule Objects:</b>
+- <b>New Molecule:</b> Creates a new Molecule Object and places a single hydrogen atom at the origin (0, 0, 0) as a starting point <i>(requires explicit saving, e.g., via <b>Export → Export XYZ File</b>)</i>.
+- <b>Automatic Copy-on-Edit:</b> Performing any editing operation (changing elements, adding atoms/groups, etc.) on an imported structure (from .xyz, .log, .molden, or .fchk files) automatically creates a new Molecule Object so your original imported dataset remains untouched.
+- <b>Clear Button:</b> Resets the 3D viewport without deleting the underlying Molecule Object—you can bring it back anytime by clicking its entry in the <b>Select File</b> listbox on the left <i>(to permanently remove an entry, double-click its name in <b>Select File</b>)</i>.
+- <b>Undo / Redo:</b> Step backward or forward through recent structural modifications at any time.
+- <b>Show Atom Numbers:</b> Toggle the checkbox to display 0-based atom indices directly in the 3D viewport.
+
+<b>Mouse Selection (Blender-Style Keymap):</b>
+- <b>Left-Click (LMB):</b> Select or toggle target atoms/fragments <i>(highlighted in <b><span style="color: #DADA32AC";">Yellow</span></b> — Level 1)</i>.
+- <b>Shift + Left-Click:</b> Select secondary geometry anchors or reference axes <i>(highlighted in <b><span style="color: #DA32B0AC";">Magenta</span></b> — Level 2; used primarily for Geometry Manipulation and directional template attachment)</i>.
+- <b>Double-Click:</b> Clear all active atom selections.
+
+<b>Editing Controls & Dropdowns:</b>
+- <b>Atom Type / Select DB / Select Template:</b> Choose the element symbol or functional group template before applying an action. Additional custom template databases (*.obd) can be loaded via <b>App → Open Template DB</b>.
+- <b>Delete:</b> Immediately removes all currently selected atoms.
+- <b>Change Atom:</b> Replaces the selected atom's element type (from the <b>Atom Type</b> dropdown) and automatically adjusts bond lengths based on covalent radii.
+- <b>Add Atom:</b> Attaches a new atom using VSEPR geometry and automatically selects it so you can rapidly build chains by clicking repeatedly.
+- <b>Add Group:</b> Attaches the selected functional group (from <b>Select Template</b>) via Rodrigues vector alignment. If no atom is selected, the fragment is spawned as an unbound molecule (e.g., H2O) at the origin (0, 0, 0).
+- <b>Replace Frag:</b> Substitutes a selected atom (such as a terminal hydrogen) directly with the chosen template fragment.
+
+<b>Context-Sensitive Right-Click Menu:</b>
+- <b>Right-Click on an Atom:</b> Opens an adaptive context menu to attach a group, replace the clicked atom with a template, or swap its element directly.
+- <b>Right-Click on Empty Space:</b> Spawn a new atom or template group directly at the clicked 3D position <i>(an explicit hydrogen atom is automatically added to open-valence templates)</i>, or change the 3D viewport background color.
+
+<b>Status Bar Readout (Below Viewport):</b>
+Displays the live <b>molecular formula</b> alongside real-time <b>geometric measurements</b> based on your current selection:
+- <b>1 Atom:</b> Cartesian coordinates (x, y, z) in Ångström
+- <b>2 Atoms:</b> Interatomic distance in Ångström
+- <b>3 Atoms:</b> Bond angle in degrees
+- <b>4 Atoms:</b> Dihedral (torsion) angle in degrees</p>
+    <img src="./media/2_basic_editing.jpg" alt="Molecule Editor" class="responsive-img">
+    <p class="running-text"><b>Re-order Z-Matrix:</b>
+  1. Click <b>Re-order Z-Matrix</b> to enter reordering mode <i>(the button label switches to <b>Cancel Reordering</b>)</i>.
+  2. Click the atoms in the 3D viewport in your desired new sequence <i>(selected atoms turn <b><span style="color: #DADA32AC";">Yellow</span></b>; you can freely rotate the camera with the left mouse button while picking)</i>.
+  3. Once all atoms are assigned, <b>OrbVista</b> automatically generates a new Molecule Object with the updated atom ordering.
+
+<b>Bidirectional Z-Matrix Editor:</b>
+<b>Z-Matrix Editor:</b> Opens an interactive, bidirectional internal-coordinate editor laid out in standard <b>MOPAC Z-matrix</b> format:
+  * <b>Live Atom Highlighting:</b> Clicking any internal coordinate cell (<i>bond length</i>, <i>angle</i> θ, or <i>dihedral</i> φ) color-codes the involved atoms directly in the 3D viewport:
+    - <b><span style="color: #DADA32AC";">Yellow</span></b> Active atom being modified
+    - <b><span style="color: #DA32B0AC";">Magenta</span></b> Bond reference atom
+    - <b><span style="color: #0FF1EAAC";">Cyan</span></b> Angle reference atom (θ)
+    - <b><span style="color: #32DA32AC";">Green</span></b> Dihedral reference atom (φ)
+  * <b>Real-Time Updates:</b> Edits to distances, angles, or dihedrals update the 3D structure immediately. Click <b>Apply</b> (or press <b>Enter</b>) to keep your changes, or close the window (<b>×</b>) to revert to the previous geometry.
+
+</p>
+    <img src="./media/2_zmat_editor.jpg" alt="Molecule Editor" class="responsive-img">
 </div>
 
     </div>

@@ -66,7 +66,7 @@
      <enum>QTabWidget::Rounded</enum>
     </property>
     <property name="currentIndex">
-     <number>1</number>
+     <number>2</number>
     </property>
     <widget class="QWidget" name="mol_editor">
      <attribute name="title">
@@ -952,51 +952,66 @@ Opacity %</string>
        </layout>
       </widget>
      </widget>
-     <widget class="QWidget" name="layoutWidget_7">
+     <widget class="QLabel" name="label_8">
       <property name="geometry">
        <rect>
-        <x>0</x>
-        <y>30</y>
-        <width>162</width>
-        <height>60</height>
+        <x>14</x>
+        <y>31</y>
+        <width>84</width>
+        <height>31</height>
        </rect>
       </property>
-      <layout class="QFormLayout" name="formLayout">
-       <item row="0" column="0">
-        <widget class="QLabel" name="label_8">
-         <property name="text">
-          <string>Padding</string>
-         </property>
-        </widget>
-       </item>
-       <item row="0" column="1">
-        <widget class="QDoubleSpinBox" name="b_box_padding">
-         <property name="singleStep">
-          <double>0.500000000000000</double>
-         </property>
-         <property name="value">
-          <double>1.000000000000000</double>
-         </property>
-        </widget>
-       </item>
-       <item row="1" column="0">
-        <widget class="QLabel" name="label_11">
-         <property name="text">
-          <string>NICS Padding</string>
-         </property>
-        </widget>
-       </item>
-       <item row="1" column="1">
-        <widget class="QDoubleSpinBox" name="nics_padding">
-         <property name="singleStep">
-          <double>0.500000000000000</double>
-         </property>
-         <property name="value">
-          <double>1.000000000000000</double>
-         </property>
-        </widget>
-       </item>
-      </layout>
+      <property name="text">
+       <string>Bounding Box Padding</string>
+      </property>
+      <property name="wordWrap">
+       <bool>true</bool>
+      </property>
+     </widget>
+     <widget class="QDoubleSpinBox" name="b_box_padding">
+      <property name="geometry">
+       <rect>
+        <x>106</x>
+        <y>31</y>
+        <width>68</width>
+        <height>24</height>
+       </rect>
+      </property>
+      <property name="singleStep">
+       <double>0.500000000000000</double>
+      </property>
+      <property name="value">
+       <double>1.000000000000000</double>
+      </property>
+     </widget>
+     <widget class="QLabel" name="label_11">
+      <property name="geometry">
+       <rect>
+        <x>14</x>
+        <y>73</y>
+        <width>84</width>
+        <height>16</height>
+       </rect>
+      </property>
+      <property name="text">
+       <string>NICS Padding</string>
+      </property>
+     </widget>
+     <widget class="QDoubleSpinBox" name="nics_padding">
+      <property name="geometry">
+       <rect>
+        <x>106</x>
+        <y>73</y>
+        <width>68</width>
+        <height>24</height>
+       </rect>
+      </property>
+      <property name="singleStep">
+       <double>0.500000000000000</double>
+      </property>
+      <property name="value">
+       <double>1.000000000000000</double>
+      </property>
      </widget>
     </widget>
     <widget class="QWidget" name="input_control">

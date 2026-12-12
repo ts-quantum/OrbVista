@@ -998,7 +998,7 @@ def parse_mopac_frequencies(file_path):
     final_points = np.array(trajectory_points[0], dtype=float) if trajectory_points else np.zeros((0,3))
     if not energies:
         energies = [0.0]
-
+    # points and types not reliable!!!!
     return frequencies, modes_dict, intensities, list(atom_types), final_points, energies
 
 def parse_psi4_output(file_path):

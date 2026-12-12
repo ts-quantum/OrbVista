@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{title}</title>
+    <link rel="stylesheet" href="./src/style.css">
+    
+    <!-- Local Prism.js CSS core library for code theme visualization -->
+    <link rel="stylesheet" href="./src/prism_coy.css">
+    <!-- Include MathJax for beautiful chemical and mathematical formulas -->
+    <!-- MathJax Configuration: Enables single dollar signs $...$ for inline math -->
+    <script>
+        window.MathJax = {
+            tex: {
+                inlineMath: [['$', '$'], ['\\(', '\\)']]
+            }
+        };
+    </script>
+    <!-- Link directly to your local mathjax.js file -->
+    <script id="MathJax-script" async src="./src/tex-chtml.js"></script>
+    <!-- Include SmilesDrawer for inline molecule rendering -->
+    <script src="./src/smiles-drawer.js"></script>
+
+</head>
+<body>
+
+    <!-- Global Layout Top Header Bar -->
+    <div class="global-header">
+        <!-- ++++++++ Site Logo +++++++++++++++++++ -->
+        <img src="./media/logo.png" alt="Site Logo" class="app-logo">
+        <!-- ++++++++ Site Main Title +++++++++++++++++++ -->
+        <span class="app-title">OrbVista2 Manual</span>
+    </div>
+
+    <!-- Main Viewport Layout Component Flex Grid -->
+    <div class="app-layout">
+        <div class="sidebar">
+    <div class="sidebar-scroll-area">
+        <div class="sidebar-title">Navigation</div>
+        <div class="menu-category" onclick="toggleCategory('cat_general')"> Getting Started</div>
+        <div class="submenu" id="cat_general">
+            <a href="index.html" id="link-index">🏠 Introduction & Main Interface</a>
+            <a href="1_installation.html" id="link-1_installation">💿 Installation & Setup</a>
+        </div>
+        <div class="menu-category" onclick="toggleCategory('cat_editor')"> Molecule Editor</div>
+        <div class="submenu" id="cat_editor">
+            <a href="2_basic_editing.html" id="link-2_basic_editing">✏️ Basic Editing</a>
+            <a href="3_manipulation.html" id="link-3_manipulation">⚙️ Geometry Manipulation</a>
+            <a href="3b_copy.html" id="link-3b_copy">⧉ Fragment Copy & Paste (Clipboard)</a>
+            <a href="4_templates.html" id="link-4_templates">⌬ Templates & Template DB (*.obd)</a>
+        </div>
+        <div class="menu-category" onclick="toggleCategory('cat_files')"> File Handling & Sessions</div>
+        <div class="submenu" id="cat_files">
+            <a href="5_file_listbox.html" id="link-5_file_listbox">📂 FileSelect Listbox & Multi-File Handling</a>
+            <a href="6_sessions.html" id="link-6_sessions">💾 Sessions (*.obv)</a>
+        </div>
+        <div class="menu-category" onclick="toggleCategory('cat_plot')"> 3D Plotting & Export</div>
+        <div class="submenu" id="cat_plot">
+            <a href="7_esp_colormaps.html" id="link-7_esp_colormaps">🎨 Orbitals & Colormaps</a>
+            <a href="8_blender_povray.html" id="link-8_blender_povray">🎬 Blender (.glb) & POV-Ray (.inc) Export</a>
+            <a href="9_vib_animation.html" id="link-9_vib_animation">〰️ Vibration Animation Export</a>
+        </div>
+        <div class="menu-category" onclick="toggleCategory('cat_export')"> NICS Workflow</div>
+        <div class="submenu" id="cat_export">
+            <a href="10_nics_input.html" id="link-10_nics_input">🕸️ NICS Surface Mapping Input & Volume Grid</a>
+            <a href="10b_nics_bqzmat.html" id="link-10b_nics_bqzmat">📍 NICS Single Point Positioning</a>
+            <a href="11_nics_visualization.html" id="link-11_nics_visualization">🧲 NICS Surface Mapping</a>
+            <a href="11b_nics_tensor.html" id="link-11b_nics_tensor">🛡 3D Shielding Tensors</a>
+        </div>
+        <a href="12_cat_qc_prep.html" id="link-12_cat_qc_prep">QC Input Preparation</a>
+        <div class="menu-category" onclick="toggleCategory('cat_advanced')"> Advanced Tools</div>
+        <div class="submenu" id="cat_advanced">
+            <a href="13_2d_slicing.html" id="link-13_2d_slicing">✂️ 2D Plane Slicing</a>
+            <a href="14_neb_tool.html" id="link-14_neb_tool">🔗 NEB Helper Tool</a>
+            <a href="15_bdf_player.html" id="link-15_bdf_player">🎞️ BDF Player & Trajectory Export</a>
+        </div>
+    </div>
+    <div class="sidebar-legal-area">
+    </div>
+</div>
+
+        <div class="main-content">
+    <h1>QC Input Preparation</h1>
+    <p class="running-text"><b>OrbVista</b> includes a built-in input file generator in the <b>Gen Input</b> tab that converts the currently displayed 3D geometry (from any loaded file or editor structure) into ready-to-run calculation scripts.</p>
+    <img src="./media/12_input_1.jpg" alt="QC Input Generator" class="responsive-img">
+    <p class="running-text">Supported Software &amp; Job Types:
+- <b>Select Software:</b> Choose from <b>ORCA</b>, <b>NWChem</b>, <b>Psi4 (Input File)</b>, <b>Psi4 (Python API)</b>, <b>MOPAC</b>, or <b>PySCF (NICS)</b>.
+- <b>Adaptive Job Types:</b> Available calculation types update dynamically based on the chosen software backend, including <b>opt</b>, <b>freq</b>, <b>ts</b>, <b>opt/freq</b>, <b>irc</b>, <b>neb</b>, and <b>nics</b>.
+  * <i>Note:</i> Switching the target software automatically resets <b>Job Type</b>, <b>Method</b>, and <b>Basis Set</b> to valid defaults for that package.
+
+Charge, Multiplicity &amp; Resource Settings:
+- <b>Automatic Charge &amp; Multiplicity:</b> Molecules are initially assumed to be neutral (charge = 0), and spin multiplicity is assigned automatically from the total electron count. Changing the <b>Charge</b> spinbox automatically recalculates the corresponding ground-state multiplicity (reliable for standard closed-shell and radical organic systems, though you should always verify charge and multiplicity before running a job).
+- <b>Hardware &amp; Probe Options:</b> Specify CPU core count (<b>N Proc</b>), allocated RAM (<b>Memory</b>), and the dummy atom symbol (<b>Bq Sym</b>) for NICS NMR shielding jobs.
+
+Generating, Editing &amp; Multi-Structure Inputs:
+- <b>Preview &amp; Export Window:</b> Clicking <b>Gen Input</b> opens a dedicated text editor window where you can inspect or manually tweak the generated input file, copy it directly to your clipboard, or save it to disk.
+- <b>Two-Structure Jobs (NEB / SADDLE):</b> For reaction-path setups requiring both reactant and product geometries (such as <b>NWChem NEB</b> or <b>MOPAC SADDLE</b>), right-click the second structure in the <b>Select File</b> listbox (<b>XYZ: Copy last step to clipboard</b>) and paste it directly into the second geometry field.
+</p>
+    <img src="./media/12_input_2.jpg" alt="QC Input Generator" class="responsive-img">
+</div>
+
+    </div>
+
+    <!-- Core asset runtime engine script components execution -->
+    <script src="./src/prism_coy.js"></script>
+
+    
+    <!-- UI State Navigation Menu Interactivity Handling Engine -->
+    <script>
+        function toggleCategory(id) {
+            var submenu = document.getElementById(id);
+            var currentDisplay = window.getComputedStyle(submenu).display;
+            
+            if (currentDisplay === "flex" || currentDisplay === "block") {
+                submenu.style.display = "none";
+                localStorage.setItem(id, "closed");
+            } else {
+                submenu.style.display = "flex";
+                localStorage.setItem(id, "open");
+            }
+        }
+
+        document.addEventListener("DOMContentLoaded", function() {
+            // 1. Restore Sidebar State
+            var submenus = document.querySelectorAll('.submenu');
+            submenus.forEach(function(submenu) {
+                var state = localStorage.getItem(submenu.id);
+                if (state === "closed") submenu.style.display = "none";
+                else submenu.style.display = "flex";
+            });
+
+            // 2. Inline SMILES & Reaction Parser (HTML-Entity, Arrow & Plus Safe)
+            if (typeof SmilesDrawer !== 'undefined') {
+                var uniqueCounter = 0;
+                
+                // Helper function to build a single canvas string
+                function makeCanvas(smiles, prefix) {
+                    uniqueCounter++;
+                    let cleanSmiles = smiles.trim();
+                    let id = "inline-smiles-" + prefix + "-" + uniqueCounter;
+                    return '<canvas id="' + id + '" data-inline-smiles="' + cleanSmiles + '" class="inline-molecule"></canvas>';
+                }
+
+                // FIXED: Added 'td' so the parser inspects scientific table cells as well!
+                document.querySelectorAll('.running-text, td').forEach(function(paragraph) {
+                    let textContent = paragraph.innerHTML;
+                    let parts = textContent.split("[smiles:");
+                    
+                    if (parts.length > 1) {
+                        let newHtml = parts.slice(0, 1).join(""); 
+                        
+                        for (let i = 1; i < parts.length; i++) {
+                            let chunk = parts[i]; 
+                            let endIdx = chunk.indexOf("]");
+                            
+                            let raw_smiles_code = chunk.substring(0, endIdx);
+                            let remainingText = chunk.substring(endIdx + 1);
+                            
+                            // Clean HTML entities (convert &gt; back to >)
+                            let smiles_code = raw_smiles_code.split("&gt;").join(">");
+                            smiles_code = smiles_code.split("&lt;").join("<");
+                            
+                            let injection = "";
+                            
+                            // Check if it's a reaction containing ">>"
+                            if (smiles_code.includes(">>")) {
+                                let reactionParts = smiles_code.split(">>");
+                                let reactantPart = reactionParts.slice(0, 1).join("");
+                                let productPart = reactionParts.slice(1, 2).join("");
+                                
+                                // Process Reactants (check for a free "+")
+                                let reactantBlock = "";
+                                if (reactantPart.includes("+") && !reactantPart.includes("[") && !reactantPart.includes("]")) {
+                                    let items = reactantPart.split("+");
+                                    let subCanvases = [];
+                                    for(let j=0; j<items.length; j++) {
+                                        subCanvases.push(makeCanvas(items[j], "re-a"));
+                                    }
+                                    reactantBlock = subCanvases.join('<span class="reaction-operator">+</span>');
+                                } else {
+                                    reactantBlock = makeCanvas(reactantPart, "re-a");
+                                }
+                                
+                                // Process Products (check for a free "+")
+                                let productBlock = "";
+                                if (productPart.includes("+") && !productPart.includes("[") && !productPart.includes("]")) {
+                                    let items = productPart.split("+");
+                                    let subCanvases = [];
+                                    for(let j=0; j<items.length; j++) {
+                                        subCanvases.push(makeCanvas(items[j], "re-b"));
+                                    }
+                                    productBlock = subCanvases.join('<span class="reaction-operator">+</span>');
+                                } else {
+                                    productBlock = makeCanvas(productPart, "re-b");
+                                }
+                                
+                                injection = reactantBlock + '<span class="reaction-arrow">➔</span>' + productBlock;
+                                
+                            } else if (smiles_code.includes("+") && !smiles_code.includes("[") && !smiles_code.includes("]")) {
+                                // Standalone list of molecules separated by a plus (outside reactions)
+                                let items = smiles_code.split("+");
+                                let subCanvases = [];
+                                for(let j=0; j<items.length; j++) {
+                                    subCanvases.push(makeCanvas(items[j], "mo"));
+                                }
+                                injection = subCanvases.join('<span class="reaction-operator">+</span>');
+                            } else {
+                                // Regular standalone single molecule
+                                injection = makeCanvas(smiles_code, "mo");
+                            }
+                            
+                            newHtml += injection + remainingText;
+                        }
+                        paragraph.innerHTML = newHtml;
+                    }
+                });
+
+                // 3. Dynamically measure, scale and render each canvas node proportionally
+                document.querySelectorAll('canvas[data-inline-smiles]').forEach(function(canvas) {
+                    let code = canvas.getAttribute('data-inline-smiles');
+                    
+                    let baseLength = code.length;
+                    let ringCount = (code.split("1").length - 1) + (code.split("2").length - 1);
+                    let branchCount = (code.split("(").length - 1) + (code.split(")").length - 1);
+                    let effectiveLength = baseLength - (ringCount * 0.8) - (branchCount * 0.5);
+                    
+                    let calculatedWidth = Math.max(55, Math.min(180, effectiveLength * 7 + 28));
+                    
+                    let scaleFactor = 3;
+                    canvas.width = calculatedWidth * scaleFactor;
+                    canvas.height = 48 * scaleFactor;
+                    
+                    canvas.style.width = calculatedWidth + "px";
+                    canvas.style.height = "48px";
+                    
+                    let localDrawer = new SmilesDrawer.Drawer({ 
+                        width: calculatedWidth * scaleFactor, 
+                        height: 48 * scaleFactor, 
+                        bondThickness: 1.2 * scaleFactor, 
+                        fontSizeLarge: 11 * scaleFactor,  
+                        fontSizeSmall: 7 * scaleFactor,
+                        compactNotations: true 
+                    });
+                    
+                    SmilesDrawer.parse(code, function(tree) {
+                        localDrawer.draw(tree, canvas.id, 'light', false);
+                    });
+                });
+            }
+        });
+    </script>
+</body>
+</html>

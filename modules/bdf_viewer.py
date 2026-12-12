@@ -94,10 +94,10 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         self.spin_opacity.setValue(self.opacity*100)
         self.spin_opacity.valueChanged.connect(self.opacity_changed)
         # Metallic and Roughness
-        self.metallic = 0.1
+        self.metallic = 0.0
         self.spin_metallic.setValue(self.metallic)
         self.spin_metallic.valueChanged.connect(self.metallic_changed)
-        self.roughness = 0.1
+        self.roughness = 0.0
         self.spin_roughness.setValue(self.roughness)
         self.spin_roughness.valueChanged.connect(self.roughness_changed)
         # Video Quality
@@ -143,9 +143,11 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         #
         self.tensor_scaling.valueChanged.connect(self.tensor_scaling_changed)
         #
-        self.autoscale.setChecked(True)
+        
         self.show_scalebar.setChecked(True)
         self.autoscale.toggled.connect(self.autoscale_toggled)
+        self.autoscale.setChecked(False)
+        self.autoscale.setChecked(True) 
         self.show_axes.setChecked(True)
         self.show_axes.toggled.connect(self.axes_toggled)
         self.c_min.editingFinished.connect(self.clim_changed)
@@ -192,6 +194,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             m.point_data[scalar_name] = packed["scalars"]
         return m
 
+
     #  ----  General Procedures  -------
     def prep_esp(self,v_min,v_max,esp_mesh,act_scalars, scalar_title="ESP [a.u.]", remove = True):
         try:
@@ -210,6 +213,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             v_max=float(self.c_max.text())
             self.min = v_min
             self.max = v_max
+        use_pbr = (self.metallic > 0.0) or (self.roughness > 0.0)
         mesh_args = {
             "mesh":esp_mesh,
             "scalars":act_scalars,
@@ -218,10 +222,17 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             "opacity":self.opacity,
             "smooth_shading":True,
             "split_sharp_edges":True,
-            "pbr":True,            # activate Physically Based Rendering
+            "pbr": use_pbr,                     # activate Physically Based Rendering
             "metallic":self.metallic,        # Metallic
-            "roughness":self.roughness,       # Gloss-factor (0.0=glossy, 1.0=matte)
+            "roughness":self.roughness,      # Gloss-factor (0.0=glossy, 1.0=matte)
             }
+        if use_pbr:
+            mesh_args["ambient"] = 0.0
+            mesh_args["diffuse"] = 1.0
+ 
+        for light in self.plotter.renderer.lights:
+            light.intensity = 0.6 if use_pbr else 0.5
+
         self.sargs["title"] = scalar_title
         self.sargs["title_font_size"] = 12
         self.sargs["label_font_size"] = 12
@@ -266,20 +277,34 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 actor.prop.opacity = self.opacity
         self.plotter.render()
 
-    def metallic_changed(self, value): # metallic
-        self.metallic = value 
-        self.mesh_args['metallic'] = self.metallic
-        for actor in self.plotter.renderer.actors.values():
-            if getattr(actor, '_is_surface', False) and hasattr(actor, 'prop'):
-                actor.prop.metallic = self.metallic
-        self.plotter.render()
+    def metallic_changed(self, value):
+        self.metallic = value
+        self._apply_pbr_props()
 
-    def roughness_changed(self, value): # roughness
-        self.roughness = value 
+    def roughness_changed(self, value):
+        self.roughness = value
+        self._apply_pbr_props()
+
+    def _apply_pbr_props(self):
+        use_pbr = (self.metallic > 0.0) or (self.roughness > 0.0)
+        self.mesh_args['metallic'] = self.metallic
         self.mesh_args['roughness'] = self.roughness
+        self.mesh_args['pbr'] = use_pbr
+        if use_pbr:
+            self.mesh_args["ambient"] = 0.0
+            self.mesh_args["diffuse"] = 1.0
+
+        for light in self.plotter.renderer.lights:
+            light.intensity = 0.6 if use_pbr else 0.5
+
         for actor in self.plotter.renderer.actors.values():
             if getattr(actor, '_is_surface', False) and hasattr(actor, 'prop'):
+                actor.prop.interpolation = 'pbr' if use_pbr else 'phong'
+                actor.prop.metallic = self.metallic
                 actor.prop.roughness = self.roughness
+                if use_pbr:
+                    actor.prop.ambient = 0.0
+                    actor.prop.diffuse = 1.0
         self.plotter.render()
 
     def autoscale_toggled(self, is_checked):
@@ -560,8 +585,8 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
             actor = self._color_target["actor"]
             actor.GetProperty().SetColor(new_rgb)
             idx = getattr(actor, "_orbital_index", None)
-            if idx == 0: self.color_pos = new_hex
-            elif idx == 1: self.color_neg = new_hex
+            if idx == 0: self.color_pos = new_rgb
+            elif idx == 1: self.color_neg = new_rgb
             try:
                 actor.GetMapper().GetInput().field_data["chosen_color"] = [new_hex]
             except: pass
@@ -797,8 +822,8 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
 
                     elif self.data_.bdf_type in {'mo', 'spin'}:
                         surf_entry = self.data_.surfaces[i]
-                        m1 = self.unpack_mesh(surf_entry["pos"])
-                        m2 = self.unpack_mesh(surf_entry["neg"])
+                        m1 = self._unpack_mesh(surf_entry["pos"])
+                        m2 = self._unpack_mesh(surf_entry["neg"])
                         pl.add_mesh(m1, name=f"orb_pos_{i:03d}", color=self.color_pos)
                         pl.add_mesh(m2, name=f"orb_neg_{i:03d}", color=self.color_neg)
                         pl.add_mesh(pv.PolyData([0.0, 0.0, 0.0]), name=f"esp{i:03d}")
@@ -837,7 +862,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 self.abort.setVisible(False)
                 pl.close()
                 pl.deep_clean()
-            
+        
         elif mode == 'pov':
             obj_name = path_obj.stem  # Descriptive name for the array inside the .inc code
         
@@ -858,6 +883,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                     cmap = self.color
                     v_min_final=self.min
                     v_max_final=self.max
+
                 if self.data_.bdf_type == "mo":
                     self.header_mo(self.color_pos, self.color_neg, filename, obj_name, length, self.opacity)
                 elif self.data_.bdf_type == "esp":
@@ -1204,16 +1230,23 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 self.current_mode = "esp"
 
         elif self.data_.bdf_type in {'mo', 'spin'}:
-            
+
+            use_pbr = (self.metallic > 0.0) or (self.roughness > 0.0)
             self.mesh_args={
                 "smooth_shading":True,
                 "split_sharp_edges":True,
                 "opacity":self.opacity, 
-                "pbr":True,            # activate PBR 
+                "pbr":use_pbr,                   # activate PBR 
                 "metallic":self.metallic,        # Metallic
-                "roughness":self.roughness,       # Gloss-factor
+                "roughness":self.roughness,      # Gloss-factor
                 "smooth_shading":True
             }
+            if use_pbr:
+                self.mesh_args["ambient"] = 0.0
+                self.mesh_args["diffuse"] = 1.0
+
+            for light in self.plotter.renderer.lights:
+                light.intensity = 0.51 if use_pbr else 0.5
 
             surf_entry = self.data_.surfaces[self.id]
 
@@ -1339,6 +1372,20 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
 
 ##### POV Export
     def header_mo(self, rgb_pos,rgb_neg,o_file, obj_name, length,trans):
+        if isinstance(rgb_pos, str):
+            # QColor supports 6-digit (#RRGGBB) and 8-digit (#RRGGBBAA) hex strings directly!
+            # Caution: Qt interprets 8-digit hex as #AARRGGBB, whereas PyVista/CSS uses #RRGGBBAA:
+            hex_pos = rgb_pos[:7] if len(rgb_pos) == 9 else rgb_pos
+            rgb_pos = QColor(hex_pos).getRgbF()[:3]
+        else:
+            rgb_pos = rgb_pos
+
+        if isinstance(rgb_neg, str):
+            hex_neg = rgb_neg[:7] if len(rgb_neg) == 9 else rgb_neg
+            rgb_neg = QColor(hex_neg).getRgbF()[:3]
+        else:
+            rgb_neg = rgb_neg
+
         with open(o_file, 'w') as f:
             f.write(f"""\
 // ---- created with OrbVista by Dr. Tobias Schulz
@@ -1814,7 +1861,7 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         
         blender_script = f"""# created with OrbVista by Dr. Tobias Schulz
 # ==============================================================================
-# USER GUIDE for BatchMol Blender Animation (One File Mode)
+# USER GUIDE for OrbVista Blender Animation (One File Mode)
 # ==============================================================================
 # Note: before running this script: adapt "Metallic", "Alpha", "Roughness" and
 #       "Emission" in Section 3 (B) under "if bsdf..." to your liking
@@ -1938,7 +1985,7 @@ print(f"Hybrid ESP Setup complete. Alpha and Emission applied to {{len(all_objs)
     def generate_blender_script_one(self, script_path):
         blender_script = f"""# created with OrbVista by Dr. Tobias Schulz
 # ==============================================================================
-# USER GUIDE for BatchMol Blender Animation (One File Mode)
+# USER GUIDE for OrbVista Blender Animation (One File Mode)
 # ==============================================================================
 # (A) Run this Script within Blender
 #

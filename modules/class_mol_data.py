@@ -463,8 +463,12 @@ class MoleculeData:
                 elif has_psi4_opt and has_psi4_freq:
                     # 1. Call the individual parsers directly.
                     atom_types, atom_points, energies_opt = parse_psi4_output(filepath)
-                    frequencies, modes_dict, intensities, types, points, en_freq = parse_psi4_frequencies(filepath)
+                    frequencies, modes_dict, intensities, _, _, en_freq = parse_psi4_frequencies(filepath)
 
+                    # freq parser does not reliably find optimized Geometry!
+                    # use last atom_points from opt parser
+                    types = atom_types[-1]
+                    points = atom_points[-1]
                     # 2. Prepare the frequency geometry for frame 0.
                     # points is the static (N,3) array returned by the frequency parser.
                     sync_freq_types = [np.array(types, dtype=int).flatten()]

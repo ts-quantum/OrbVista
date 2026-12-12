@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{title}</title>
+    <link rel="stylesheet" href="./src/style.css">
+    
+    <!-- Local Prism.js CSS core library for code theme visualization -->
+    <link rel="stylesheet" href="./src/prism_coy.css">
+    <!-- Include MathJax for beautiful chemical and mathematical formulas -->
+    <!-- MathJax Configuration: Enables single dollar signs $...$ for inline math -->
+    <script>
+        window.MathJax = {
+            tex: {
+                inlineMath: [['$', '$'], ['\\(', '\\)']]
+            }
+        };
+    </script>
+    <!-- Link directly to your local mathjax.js file -->
+    <script id="MathJax-script" async src="./src/tex-chtml.js"></script>
+    <!-- Include SmilesDrawer for inline molecule rendering -->
+    <script src="./src/smiles-drawer.js"></script>
+
+</head>
+<body>
+
+    <!-- Global Layout Top Header Bar -->
+    <div class="global-header">
+        <!-- ++++++++ Site Logo +++++++++++++++++++ -->
+        <img src="./media/logo.png" alt="Site Logo" class="app-logo">
+        <!-- ++++++++ Site Main Title +++++++++++++++++++ -->
+        <span class="app-title">OrbVista2 Manual</span>
+    </div>
+
+    <!-- Main Viewport Layout Component Flex Grid -->
+    <div class="app-layout">
+        <div class="sidebar">
+    <div class="sidebar-scroll-area">
+        <div class="sidebar-title">Navigation</div>
+        <div class="menu-category" onclick="toggleCategory('cat_general')"> Getting Started</div>
+        <div class="submenu" id="cat_general">
+            <a href="index.html" id="link-index">🏠 Introduction & Main Interface</a>
+            <a href="1_installation.html" id="link-1_installation">💿 Installation & Setup</a>
+        </div>
+        <div class="menu-category" onclick="toggleCategory('cat_editor')"> Molecule Editor</div>
+        <div class="submenu" id="cat_editor">
+            <a href="2_basic_editing.html" id="link-2_basic_editing">✏️ Basic Editing</a>
+            <a href="3_manipulation.html" id="link-3_manipulation">⚙️ Geometry Manipulation</a>
+            <a href="3b_copy.html" id="link-3b_copy">⧉ Fragment Copy & Paste (Clipboard)</a>
+            <a href="4_templates.html" id="link-4_templates">⌬ Templates & Template DB (*.obd)</a>
+        </div>
+        <div class="menu-category" onclick="toggleCategory('cat_files')"> File Handling & Sessions</div>
+        <div class="submenu" id="cat_files">
+            <a href="5_file_listbox.html" id="link-5_file_listbox">📂 FileSelect Listbox & Multi-File Handling</a>
+            <a href="6_sessions.html" id="link-6_sessions">💾 Sessions (*.obv)</a>
+        </div>
+        <div class="menu-category" onclick="toggleCategory('cat_plot')"> 3D Plotting & Export</div>
+        <div class="submenu" id="cat_plot">
+            <a href="7_esp_colormaps.html" id="link-7_esp_colormaps">🎨 Orbitals & Colormaps</a>
+            <a href="8_blender_povray.html" id="link-8_blender_povray">🎬 Blender (.glb) & POV-Ray (.inc) Export</a>
+            <a href="9_vib_animation.html" id="link-9_vib_animation">〰️ Vibration Animation Export</a>
+        </div>
+        <div class="menu-category" onclick="toggleCategory('cat_export')"> NICS Workflow</div>
+        <div class="submenu" id="cat_export">
+            <a href="10_nics_input.html" id="link-10_nics_input">🕸️ NICS Surface Mapping Input & Volume Grid</a>
+            <a href="10b_nics_bqzmat.html" id="link-10b_nics_bqzmat">📍 NICS Single Point Positioning</a>
+            <a href="11_nics_visualization.html" id="link-11_nics_visualization">🧲 NICS Surface Mapping</a>
+            <a href="11b_nics_tensor.html" id="link-11b_nics_tensor">🛡 3D Shielding Tensors</a>
+        </div>
+        <a href="12_cat_qc_prep.html" id="link-12_cat_qc_prep">QC Input Preparation</a>
+        <div class="menu-category" onclick="toggleCategory('cat_advanced')"> Advanced Tools</div>
+        <div class="submenu" id="cat_advanced">
+            <a href="13_2d_slicing.html" id="link-13_2d_slicing">✂️ 2D Plane Slicing</a>
+            <a href="14_neb_tool.html" id="link-14_neb_tool">🔗 NEB Helper Tool</a>
+            <a href="15_bdf_player.html" id="link-15_bdf_player">🎞️ BDF Player & Trajectory Export</a>
+        </div>
+    </div>
+    <div class="sidebar-legal-area">
+    </div>
+</div>
+
+        <div class="main-content">
+    <h1>✂️ 2D Plane Slicing</h1>
+    <p class="running-text">The <b>2D Plane Slicing</b> tool provides an interactive "Molecular CT" interface for slicing dynamically through 3D scalar fields with synchronized 3D and 2D viewports.
+
+Supported Data &amp; Opening the Tool:
+- <b>Supported Inputs:</b>
+  * <b>Wavefunction Files (<i>.molden</i> / <i>.fchk</i>):</b> Electron Density (RHO), Molecular Orbitals (Alpha/Beta), Electrostatic Potential (ESP), and Spin Density.
+  * <b>3D NICS Logs:</b> Volumetric 3D-grid NICS calculation logs (both <b>NICS<sub>iso</sub></b> and directional <b>NICS<sub>zz</sub></b>).
+- <b>Launching:</b> First select your target dataset in the main window's <b>Select File</b> listbox, then open <b>Advanced &rarr; ✂️ 2D Plane Slicing</b> from the top menu bar <i>(note: switching datasets inside the 2D Slicing window is not supported; open a new window or select the dataset first in the main GUI)</i>.</p>
+    <img src="./media/13_contour_1.jpg" alt="2D Plane Slicing" class="responsive-img">
+    <p class="running-text">Dual-Viewport Layout &amp; Interactive Plane Manipulation:
+- <b>Left Viewport (3D Scene):</b> Displays the 3D molecular geometry intersected by the live color-mapped slicing plane.
+- <b>Right Viewport (2D Cross-Section):</b> Renders a high-precision 2D contour/heatmap slice along with projected atoms and bonds located near the cutting plane <i>(atoms and bonds fade smoothly with perpendicular distance from the plane)</i>.
+- <b>Positioning &amp; Tilting the Plane:</b>
+  * Click <b>3 atoms</b> in the 3D viewport (double-click to clear selection tags) and press <b>Add Plane</b> to align the plane through those atoms <i>(clicking <b>Add Plane</b> or <b>Plot</b> without a selection creates a default reference plane)</i>.
+  * Drag the three <b><span style="color: #FF0073;">Magenta</span></b> corner control points (click to select—turns <b><span style="color: #FFBB00;">Orange</span></b>—then press <b>C</b> and move the mouse) to sweep, resize, or tilt the slice in real time. Fast grid interpolation updates both the 3D and 2D viewports smoothly (&lt; 1 ms).
+  * <b>Reset Plane:</b> Clears the active slice overlay and returns to the plain molecule.
+
+Workflow 1 — 3D NICS Grid Logs:
+1. Select <b>3 atoms</b> and click <b>Add Plane</b> (or use the default plane).
+2. Click either <b>Plot (iso)</b> or <b>Plot (zz)</b>—you can switch instantaneously between isotropic and directional NICS<sub>zz</sub> slices at any time.
+3. Customize <b>Colormap</b>, <b>Opacity</b>, and color limits (uncheck <b>Autoscale</b> to enter custom <b>Min / Max</b> bounds; <i>press <b>Enter</b> to confirm manual limit changes</i>).
+4. Uncheck <b>Show Control Pts</b> and <b>Show Axes</b> (both checked by default) for clean, unobstructed figure exports.</p>
+    <img src="./media/13_contour_2.jpg" alt="2D Plane Slicing" class="responsive-img">
+    <p class="running-text">Workflow 2 — Wavefunction Files (Molden / FCHK):
+1. <b>Additional Controls:</b> Wavefunction mode unlocks the <b>Molden Target</b> selector (<i>Electron Density</i> [default], <i>Molecular Orbital</i>, <i>Electrostatic Potential</i>, <i>Spin Density</i>), the <b>Alpha / Beta Orbital</b> list, and <b>Grid Settings</b> (<b>nx, ny, nz</b> [default: <b>45</b>], <b>Padding</b> [default: <b>4</b>]—click <b>Recalc Grid</b> after changing grid parameters).
+2. Select <b>3 atoms</b>, click <b>Add Plane</b>, and click the dynamic plot button (e.g., <b>Plot RHO</b>).
+3. Switching the <b>Molden Target</b> or clicking another orbital in the list triggers an immediate re-plot automatically whenever a plane is already active.
+4. <b>ESP Core Clip (%):</b> When inspecting Electrostatic Potentials, adjust the <b>Core Clip (%)</b> spinbox. Because nuclear potentials spike sharply near atomic nuclei, <b>Core Clip</b> applies percentile plateau clipping (<i>np.percentile</i> + <i>np.clip</i>) to cap extreme nuclear peaks into uniform plateaus without creating dark holes—maximizing visual contrast across the outer valence and binding regions.
+
+Right-Click Context Menus (3D &amp; 2D Viewports):
+- <b>Available in Both Viewports:</b> <b>Save Image</b> (<i>.png</i>), <b>Copy Image</b> to clipboard, and <b>Change Background</b> <i>(note: the 2D viewport uses a solid background and automatically adapts its colorbar font color to black or white for contrast)</i>.
+- <b>3D Viewport Only:</b> <b>Export to POV-Ray</b> (<i>*.inc</i>), <b>Export to Blender</b> (<i>*.glb</i>), <b>Change Colorbar Font Color</b>, and <b>Export to Gaussian Cube File</b> <i>(available for wavefunction fields; not supported for NICS grids)</i>.</p>
+    <img src="./media/13_contour_3.jpg" alt="2D Plane Slicing" class="responsive-img">
+</div>
+
+    </div>
+
+    <!-- Core asset runtime engine script components execution -->
+    <script src="./src/prism_coy.js"></script>
+
+    
+    <!-- UI State Navigation Menu Interactivity Handling Engine -->
+    <script>
+        function toggleCategory(id) {
+            var submenu = document.getElementById(id);
+            var currentDisplay = window.getComputedStyle(submenu).display;
+            
+            if (currentDisplay === "flex" || currentDisplay === "block") {
+                submenu.style.display = "none";
+                localStorage.setItem(id, "closed");
+            } else {
+                submenu.style.display = "flex";
+                localStorage.setItem(id, "open");
+            }
+        }
+
+        document.addEventListener("DOMContentLoaded", function() {
+            // 1. Restore Sidebar State
+            var submenus = document.querySelectorAll('.submenu');
+            submenus.forEach(function(submenu) {
+                var state = localStorage.getItem(submenu.id);
+                if (state === "closed") submenu.style.display = "none";
+                else submenu.style.display = "flex";
+            });
+
+            // 2. Inline SMILES & Reaction Parser (HTML-Entity, Arrow & Plus Safe)
+            if (typeof SmilesDrawer !== 'undefined') {
+                var uniqueCounter = 0;
+                
+                // Helper function to build a single canvas string
+                function makeCanvas(smiles, prefix) {
+                    uniqueCounter++;
+                    let cleanSmiles = smiles.trim();
+                    let id = "inline-smiles-" + prefix + "-" + uniqueCounter;
+                    return '<canvas id="' + id + '" data-inline-smiles="' + cleanSmiles + '" class="inline-molecule"></canvas>';
+                }
+
+                // FIXED: Added 'td' so the parser inspects scientific table cells as well!
+                document.querySelectorAll('.running-text, td').forEach(function(paragraph) {
+                    let textContent = paragraph.innerHTML;
+                    let parts = textContent.split("[smiles:");
+                    
+                    if (parts.length > 1) {
+                        let newHtml = parts.slice(0, 1).join(""); 
+                        
+                        for (let i = 1; i < parts.length; i++) {
+                            let chunk = parts[i]; 
+                            let endIdx = chunk.indexOf("]");
+                            
+                            let raw_smiles_code = chunk.substring(0, endIdx);
+                            let remainingText = chunk.substring(endIdx + 1);
+                            
+                            // Clean HTML entities (convert &gt; back to >)
+                            let smiles_code = raw_smiles_code.split("&gt;").join(">");
+                            smiles_code = smiles_code.split("&lt;").join("<");
+                            
+                            let injection = "";
+                            
+                            // Check if it's a reaction containing ">>"
+                            if (smiles_code.includes(">>")) {
+                                let reactionParts = smiles_code.split(">>");
+                                let reactantPart = reactionParts.slice(0, 1).join("");
+                                let productPart = reactionParts.slice(1, 2).join("");
+                                
+                                // Process Reactants (check for a free "+")
+                                let reactantBlock = "";
+                                if (reactantPart.includes("+") && !reactantPart.includes("[") && !reactantPart.includes("]")) {
+                                    let items = reactantPart.split("+");
+                                    let subCanvases = [];
+                                    for(let j=0; j<items.length; j++) {
+                                        subCanvases.push(makeCanvas(items[j], "re-a"));
+                                    }
+                                    reactantBlock = subCanvases.join('<span class="reaction-operator">+</span>');
+                                } else {
+                                    reactantBlock = makeCanvas(reactantPart, "re-a");
+                                }
+                                
+                                // Process Products (check for a free "+")
+                                let productBlock = "";
+                                if (productPart.includes("+") && !productPart.includes("[") && !productPart.includes("]")) {
+                                    let items = productPart.split("+");
+                                    let subCanvases = [];
+                                    for(let j=0; j<items.length; j++) {
+                                        subCanvases.push(makeCanvas(items[j], "re-b"));
+                                    }
+                                    productBlock = subCanvases.join('<span class="reaction-operator">+</span>');
+                                } else {
+                                    productBlock = makeCanvas(productPart, "re-b");
+                                }
+                                
+                                injection = reactantBlock + '<span class="reaction-arrow">➔</span>' + productBlock;
+                                
+                            } else if (smiles_code.includes("+") && !smiles_code.includes("[") && !smiles_code.includes("]")) {
+                                // Standalone list of molecules separated by a plus (outside reactions)
+                                let items = smiles_code.split("+");
+                                let subCanvases = [];
+                                for(let j=0; j<items.length; j++) {
+                                    subCanvases.push(makeCanvas(items[j], "mo"));
+                                }
+                                injection = subCanvases.join('<span class="reaction-operator">+</span>');
+                            } else {
+                                // Regular standalone single molecule
+                                injection = makeCanvas(smiles_code, "mo");
+                            }
+                            
+                            newHtml += injection + remainingText;
+                        }
+                        paragraph.innerHTML = newHtml;
+                    }
+                });
+
+                // 3. Dynamically measure, scale and render each canvas node proportionally
+                document.querySelectorAll('canvas[data-inline-smiles]').forEach(function(canvas) {
+                    let code = canvas.getAttribute('data-inline-smiles');
+                    
+                    let baseLength = code.length;
+                    let ringCount = (code.split("1").length - 1) + (code.split("2").length - 1);
+                    let branchCount = (code.split("(").length - 1) + (code.split(")").length - 1);
+                    let effectiveLength = baseLength - (ringCount * 0.8) - (branchCount * 0.5);
+                    
+                    let calculatedWidth = Math.max(55, Math.min(180, effectiveLength * 7 + 28));
+                    
+                    let scaleFactor = 3;
+                    canvas.width = calculatedWidth * scaleFactor;
+                    canvas.height = 48 * scaleFactor;
+                    
+                    canvas.style.width = calculatedWidth + "px";
+                    canvas.style.height = "48px";
+                    
+                    let localDrawer = new SmilesDrawer.Drawer({ 
+                        width: calculatedWidth * scaleFactor, 
+                        height: 48 * scaleFactor, 
+                        bondThickness: 1.2 * scaleFactor, 
+                        fontSizeLarge: 11 * scaleFactor,  
+                        fontSizeSmall: 7 * scaleFactor,
+                        compactNotations: true 
+                    });
+                    
+                    SmilesDrawer.parse(code, function(tree) {
+                        localDrawer.draw(tree, canvas.id, 'light', false);
+                    });
+                });
+            }
+        });
+    </script>
+</body>
+</html>

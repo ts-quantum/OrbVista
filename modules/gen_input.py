@@ -377,7 +377,8 @@ psi4.molden(wfn, f'{{prefix}}.molden')"""
     elif job == "opt/freq":
         task_cmd = f"""# Geometry Optimization
 energy, wfn = psi4.optimize('{method_txt}', molecule=mol, return_wfn=True)
-wfn.molecule().save_xyz_file(f'{{prefix}}_final.xyz', True)
+opt_mol = wfn.molecule()
+opt_mol.save_xyz_file(f'{{prefix}}_final.xyz', True)
 
 # Generation of output files for OrbVista
 psi4.fchk(wfn, f'{{prefix}}.fchk')
@@ -386,12 +387,11 @@ psi4.molden(wfn, f'{{prefix}}.molden')
 wfn.to_file('opt.npy') # temporarily save wfn to file
 
 # FREQ Calculation
-wfn_rel = psi4.core.Wavefunction.from_file('opt.npy')
 psi4.set_options({{
     'normal_modes_write': True,
     'guess': 'read'
 }})
-energy, wfn = psi4.frequency('{method_txt}', molecule=mol, return_wfn=True)
+energy, wfn = psi4.frequency('{method_txt}', molecule=opt_mol, restart_file='opt.npy', return_wfn=True)
 """
 
     elif job == 'properties':

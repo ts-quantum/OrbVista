@@ -30,7 +30,7 @@
         <!-- ++++++++ Site Logo +++++++++++++++++++ -->
         <img src="./media/logo.png" alt="Site Logo" class="app-logo">
         <!-- ++++++++ Site Main Title +++++++++++++++++++ -->
-        <span class="app-title">HTML Example Project</span>
+        <span class="app-title">OrbVista2 Manual</span>
     </div>
 
     <!-- Main Viewport Layout Component Flex Grid -->
@@ -38,15 +38,42 @@
         <div class="sidebar">
     <div class="sidebar-scroll-area">
         <div class="sidebar-title">Navigation</div>
-        <div class="menu-category" onclick="toggleCategory('cat_general')">📁 General</div>
+        <div class="menu-category" onclick="toggleCategory('cat_general')"> Getting Started</div>
         <div class="submenu" id="cat_general">
-            <a href="index.html" id="link-index">📝 Introduction</a>
-            <a href="1_features.html" id="link-1_features">🚀 Features and Functions</a>
+            <a href="index.html" id="link-index">🏠 Introduction & Main Interface</a>
+            <a href="1_installation.html" id="link-1_installation">💿 Installation & Setup</a>
         </div>
-        <div class="menu-category" onclick="toggleCategory('cat_qc')">📁 Molecule Editor</div>
-        <div class="submenu" id="cat_qc">
-            <a href="2_basic_editing.html" id="link-2_basic_editing">🛠️ Basic Editing</a>
-            <a href="3_templates.html" id="link-3_templates">⌬ Templates</a>
+        <div class="menu-category" onclick="toggleCategory('cat_editor')"> Molecule Editor</div>
+        <div class="submenu" id="cat_editor">
+            <a href="2_basic_editing.html" id="link-2_basic_editing">✏️ Basic Editing</a>
+            <a href="3_manipulation.html" id="link-3_manipulation">⚙️ Geometry Manipulation</a>
+            <a href="3b_copy.html" id="link-3b_copy">⧉ Fragment Copy & Paste (Clipboard)</a>
+            <a href="4_templates.html" id="link-4_templates">⌬ Templates & Template DB (*.obd)</a>
+        </div>
+        <div class="menu-category" onclick="toggleCategory('cat_files')"> File Handling & Sessions</div>
+        <div class="submenu" id="cat_files">
+            <a href="5_file_listbox.html" id="link-5_file_listbox">📂 FileSelect Listbox & Multi-File Handling</a>
+            <a href="6_sessions.html" id="link-6_sessions">💾 Sessions (*.obv)</a>
+        </div>
+        <div class="menu-category" onclick="toggleCategory('cat_plot')"> 3D Plotting & Export</div>
+        <div class="submenu" id="cat_plot">
+            <a href="7_esp_colormaps.html" id="link-7_esp_colormaps">🎨 Orbitals & Colormaps</a>
+            <a href="8_blender_povray.html" id="link-8_blender_povray">🎬 Blender (.glb) & POV-Ray (.inc) Export</a>
+            <a href="9_vib_animation.html" id="link-9_vib_animation">〰️ Vibration Animation Export</a>
+        </div>
+        <div class="menu-category" onclick="toggleCategory('cat_export')"> NICS Workflow</div>
+        <div class="submenu" id="cat_export">
+            <a href="10_nics_input.html" id="link-10_nics_input">🕸️ NICS Surface Mapping Input & Volume Grid</a>
+            <a href="10b_nics_bqzmat.html" id="link-10b_nics_bqzmat">📍 NICS Single Point Positioning</a>
+            <a href="11_nics_visualization.html" id="link-11_nics_visualization">🧲 NICS Surface Mapping</a>
+            <a href="11b_nics_tensor.html" id="link-11b_nics_tensor">🛡 3D Shielding Tensors</a>
+        </div>
+        <a href="12_cat_qc_prep.html" id="link-12_cat_qc_prep">QC Input Preparation</a>
+        <div class="menu-category" onclick="toggleCategory('cat_advanced')"> Advanced Tools</div>
+        <div class="submenu" id="cat_advanced">
+            <a href="13_2d_slicing.html" id="link-13_2d_slicing">✂️ 2D Plane Slicing</a>
+            <a href="14_neb_tool.html" id="link-14_neb_tool">🔗 NEB Helper Tool</a>
+            <a href="15_bdf_player.html" id="link-15_bdf_player">🎞️ BDF Player & Trajectory Export</a>
         </div>
     </div>
     <div class="sidebar-legal-area">
@@ -54,11 +81,249 @@
 </div>
 
         <div class="main-content">
-    <h1>📝 Introduction</h1>
-    <p class="running-text">OrbVista is an advanced graphical suite for the interactive visualization and volumetric analysis of 
-Molecular Orbitals (MO), Electrostatic Potentials (ESP) and Spin Densities. It serves as the visual 
-bridge between computational chemistry results and publication-quality rendering.</p>
-    <img src="./media/gui.jpg" alt="Gui Window" class="responsive-img">
+    <h1>🏠 Introduction & Main Interface</h1>
+    <p class="running-text"><b>OrbVista</b> is an advanced graphical suite for the interactive visualization and volumetric analysis of <b>Molecular Orbitals (MOs)</b>, <b>Electrostatic Potentials (ESP)</b>, <b>Spin Densities</b>, and data from <b>Nucleus-Independent Chemical Shift (NICS)</b> calculations. It is designed as a visual bridge between raw quantum chemical results and publication-quality 3D rendering.
+
+Core features of OrbVista include parsing quantum chemical output files as well as generating ready-to-run input files—currently supporting <b>ORCA</b>, <b>NWChem</b>, <b>Psi4</b>, <b>PySCF</b>, and <b>MOPAC</b>. The built-in molecule editor allows you to draw and modify organic and organometallic structures from scratch, complemented by an extensible template database (*.obd). In addition, OrbVista natively reads .molden, .fchk, and .cube files, including volumetric grids generated with <b>GPAW / ASE</b>.
+
+Specialized sub-tools—including a <b>2D Plane Slicing Tool</b>, an <b>NEB Helper</b>, and the <b>BDF Player</b> animation & export engine—extend OrbVista's analytical capabilities. Complete workspaces and visual settings can be saved, shared, and appended at any time using OrbVista's compact binary session format (*.obv).
+</p>
+    <img src="./media/0_gui.jpg" alt="Gui Window" class="responsive-img">
+    <p class="running-text">The main interface (shown above) combines a central interactive 3D viewport on the left with a tabbed control panel and active dataset list on the right. All file operations, visualization modes, exports, and specialized analysis tools are organized across six top-level menus, summarized below:</p>
+    <div class="table-container">
+        <div class="tab-caption">1. APP MENU (Application & Global State Control)</div>
+        <table class="science-table">
+            <thead>
+                <tr>
+                    <th>Menu Item</th>
+                    <th>Description</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>Load Session</td>
+                    <td>Restores a previously saved visualization environment (*.obv), with options to replace or append to the active session.</td>
+                </tr>
+                <tr>
+                    <td>Save Session</td>
+                    <td>Saves the complete workspace state (loaded datasets, active step, control points, and display settings) to a binary *.obv file.</td>
+                </tr>
+                <tr>
+                    <td>Clear Session</td>
+                    <td>Erases all active datasets and resets the workspace to start from scratch.</td>
+                </tr>
+                <tr>
+                    <td>Open Template DB</td>
+                    <td>Loads a molecular template database (*.obd) into the Molecule Editor tab, custom databases can be created via the Template Editor tab.</td>
+                </tr>
+                <tr>
+                    <td>Quit</td>
+                    <td>Safely terminates the application.</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="table-container">
+        <div class="tab-caption">2. FILE MENU (Data Ingestion & Import Pipeline)</div>
+        <table class="science-table">
+            <thead>
+                <tr>
+                    <th>Menu Item</th>
+                    <th>Description</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>Load XYZ</td>
+                    <td>Imports Cartesian molecular geometries (single structures or multi-frame trajectories).</td>
+                </tr>
+                <tr>
+                    <td>Load Z-MATRIX</td>
+                    <td>Reads internal coordinate topologies (Z-matrix format).</td>
+                </tr>
+                <tr>
+                    <td>Load LOG File</td>
+                    <td>Parses quantum chemistry output logs from ORCA, NWChem, Psi4, MOPAC, and PySCF NICS calculations.</td>
+                </tr>
+                <tr>
+                    <td>Load MO Cube</td>
+                    <td>Loads Gaussian-style CUBE grids containing Molecular Orbitals.</td>
+                </tr>
+                <tr>
+                    <td>Load Density Cube</td>
+                    <td>Loads CUBE grids for electron density distributions.</td>
+                </tr>
+                <tr>
+                    <td>Load ESP Cube</td>
+                    <td>Loads CUBE grids containing Electrostatic Potentials.</td>
+                </tr>
+                <tr>
+                    <td>Load Band Cube (GPAW)</td>
+                    <td>Specialized volumetric grid loader for GPAW band structure outputs.</td>
+                </tr>
+                <tr>
+                    <td>Load Density Cube (GPAW)</td>
+                    <td>Volumetric electron density loader tailored for GPAW outputs.</td>
+                </tr>
+                <tr>
+                    <td>Load ESP Cube (GPAW)</td>
+                    <td>Volumetric ESP loader tailored for GPAW outputs.</td>
+                </tr>
+                <tr>
+                    <td>Load MOLDEN File</td>
+                    <td>Ingests Molden files containing basis sets and molecular orbital coefficients.</td>
+                </tr>
+                <tr>
+                    <td>Load FCHK File</td>
+                    <td>Parses Gaussian Formatted Checkpoint (*.fchk) files for electronic and structural analysis.</td>
+                </tr>
+                <tr>
+                    <td>Load BDF File</td>
+                    <td>Opens pre-compiled BatchMol Data Files (*.bdf) for trajectory inspection or playback.</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="table-container">
+        <div class="tab-caption">3. PLOT MENU (Visualization & Scalar/Vector Field Rendering)</div>
+        <table class="science-table">
+            <thead>
+                <tr>
+                    <th>Menu Item</th>
+                    <th>Description</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>MO/Dens/Band (Cube)</td>
+                    <td>Renders 3D isosurfaces from loaded volumetric CUBE grids.</td>
+                </tr>
+                <tr>
+                    <td>ESP (Cube)</td>
+                    <td>Maps electrostatic potentials as color-coded properties onto a density isosurface.</td>
+                </tr>
+                <tr>
+                    <td>Molecular Orbitals (Wavefunction)</td>
+                    <td>Computes and renders 3D Molecular Orbitals directly from parsed Molden/FCHK wavefunctions.</td>
+                </tr>
+                <tr>
+                    <td>Electrostatic Potential (Wavefunction)</td>
+                    <td>Computes and maps ESP properties onto an electron density isosurface from parsed wavefunctions.</td>
+                </tr>
+                <tr>
+                    <td>Electron Density (Wavefunction)</td>
+                    <td>Renders total electron density isosurfaces from parsed wavefunctions.</td>
+                </tr>
+                <tr>
+                    <td>Spin Density (Wavefunction)</td>
+                    <td>Renders alpha-minus-beta spin polarization isosurfaces for open-shell systems.</td>
+                </tr>
+                <tr>
+                    <td>Mapped Spin Density (Wavefunction)</td>
+                    <td>Projects spin density as a color-mapped field onto the total electron density isosurface.</td>
+                </tr>
+                <tr>
+                    <td>Nucleus Independent Chemical Shift</td>
+                    <td>Renders 3D NICS fields supporting both isotropic NICS isosurfaces (ISO) and directional NICS_zz surfaces.</td>
+                </tr>
+                <tr>
+                    <td>NICS Tensor Representations</td>
+                    <td>Visualizes 3D magnetic shielding tensors at Bq probe positions as directional ellipsoids or dumbbells colored by eigenvalues.</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="table-container">
+        <div class="tab-caption">4. EXPORT MENU (File Conversion & Production-Ready Output)</div>
+        <table class="science-table">
+            <thead>
+                <tr>
+                    <th>Menu Item</th>
+                    <th>Description</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>Export XYZ File</td>
+                    <td>Exports the currently active coordinates as a standard *.xyz file (exports the active step for trajectories, includes automatic element numbering for OrbVista-built molecules).</td>
+                </tr>
+                <tr>
+                    <td>Export MOPAC Z-Matrix</td>
+                    <td>Converts the active molecular geometry into a MOPAC-compliant Z-matrix (active step only for trajectories).</td>
+                </tr>
+                <tr>
+                    <td>Save Image</td>
+                    <td>Captures a high-resolution snapshot (*.png) of the active 3D viewport.</td>
+                </tr>
+                <tr>
+                    <td>Export to POV-Ray</td>
+                    <td>Generates a ray-tracing scene include file (*.inc) for POV-Ray rendering engines.</td>
+                </tr>
+                <tr>
+                    <td>Export to Blender</td>
+                    <td>Exports the active 3D scene as a mesh file (*.glb) optimized for Blender workflows.</td>
+                </tr>
+                <tr>
+                    <td>Export Standard Cube</td>
+                    <td>Writes active volumetric grid arrays back into a standard Gaussian *.cube file.</td>
+                </tr>
+                <tr>
+                    <td>Export ESP Cube</td>
+                    <td>Writes computed electrostatic potential grids into a specialized *.cube file.</td>
+                </tr>
+                <tr>
+                    <td>Export Vibration Animation</td>
+                    <td>Compiles and exports normal-mode vibrational trajectories as *.mp4, *.glb, or *.inc animations.</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="table-container">
+        <div class="tab-caption">5. ADVANCED MENU (Scalar Field Slicing, Reaction Paths & Trajectory Player)</div>
+        <table class="science-table">
+            <thead>
+                <tr>
+                    <th>Menu Item</th>
+                    <th>Description</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>2D Plane Slicing</td>
+                    <td>Opens interactive clipping planes to inspect cross-sections inside 3D scalar fields (ESP, MO, Density, NICS) with synchronized 3D and 2D viewports.</td>
+                </tr>
+                <tr>
+                    <td>NEB (Nudged Elastic Band) Tool</td>
+                    <td>Launches the NEB Helper to prepare NEB input files, synchronize atom ordering (manually or via automated geometry overlay mapping), and generate TS guesses via linear interpolation.</td>
+                </tr>
+                <tr>
+                    <td>BDF Player</td>
+                    <td>Opens the interactive PBR trajectory player for *.bdf files with direct export to *.mp4 video, Blender (*.glb), and POV-Ray (*.inc).</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="table-container">
+        <div class="tab-caption">6. HELP MENU (Documentation & Attribution)</div>
+        <table class="science-table">
+            <thead>
+                <tr>
+                    <th>Menu Item</th>
+                    <th>Description</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>User Manual</td>
+                    <td>Opens this comprehensive OrbVista user guide.</td>
+                </tr>
+                <tr>
+                    <td>Credits & About</td>
+                    <td>Displays authorship, third-party open-source licenses, and software version details.</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
 </div>
 
     </div>

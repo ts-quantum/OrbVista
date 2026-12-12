@@ -532,7 +532,7 @@ def plot_nics_data(types, points, surface, modus, nics_tensor, nics_data):
     # --- VISUALIZATION ---
     if modus == 'zz':
         # Use the vector projection parser
-        scalar_title = "NICS_zz (ppm)"
+        scalar_title = "NICS_zz [ppm]"
         # Calculate values individually for each point during plotting
         nics_data = []
         visual_objects = []

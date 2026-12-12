@@ -98,4 +98,4 @@ object {axis rotate y*-90 scale z*1 }
     
 #include "mo09.inc"
 
-object { mo09  scale 0.75 rotate y*90 rotate x*40 translate <2,-2,3>}
+object { mol_mo09  scale 1 rotate y*90 rotate x*80 translate <2,3,3>}

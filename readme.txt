@@ -45,7 +45,8 @@ please refer to the OrbVista User Manual:
     ├── ex1               # orca example
     ├── ex2               # NWChem example
     ├── ex3               # Psi-4 example
-    ├── ex4               # Psi-4 example
+    ├── ex4               # GPAW example
+    ├── ex5               # NICS example
 ├── /modules              # Core logic and UI components
 │   ├── ...               # 
 
@@ -66,6 +67,18 @@ Ex3: Allyl radical (UHF/cc-pVDZ)
 PSI-4:
 D. G. A. Smith, L. A. Burns, et al., "Psi4 1.4: Open-source software for high-throughput quantum chemistry", 
 J. Chem. Phys., 152, 184108 (2020). doi: 10.1063/5.0006002.
+
+Ex4: Sodium-Wolfram-Bronze (PBE, E_cutoff 550 eV, Grid: 2x2x2 Monkhorst-Pack k-points)
+GPAW:
+J. J. Mortensen et al., GPAW: An open Python package for electronic structure calculations, J. Chem. Phys. 160, 092503 (2024).
+
+Ex5: 1,5-Hydrogen Shift in (Z)-1,3-Pentadiene — PBE0/def2-SVP
+      Transistion State Structure with Rectangular, Radial, Ellipsoid, Iso-Surfcace and 3D Vol. Grid
+      nics_input.obv - input grids
+      nics_output.pbv - bundled LOG files
+NWChem:
+E. Aprà, D. Mejía-Rodríguez, et al., "NWChem: Recent and Ongoing Developments", J. Chem. Theory Comput., 
+19, 7077–7096 (2023). doi: 10.1021/acs.jctc.3c00421.
 
 # Rendering Software:
 Blender Foundation (2026). Blender (Version 5.1): Cycles Rendering Engine [Computer software]. Retrieved from blender.org

@@ -518,36 +518,23 @@ class Ui_MainWindow(object):
 
         self.gridLayout_2.addWidget(self.plane_ny, 1, 2, 1, 1)
 
-        self.layoutWidget_7 = QWidget(self.nics_input)
-        self.layoutWidget_7.setObjectName(u"layoutWidget_7")
-        self.layoutWidget_7.setGeometry(QRect(0, 30, 162, 60))
-        self.formLayout = QFormLayout(self.layoutWidget_7)
-        self.formLayout.setObjectName(u"formLayout")
-        self.formLayout.setContentsMargins(0, 0, 0, 0)
-        self.label_8 = QLabel(self.layoutWidget_7)
+        self.label_8 = QLabel(self.nics_input)
         self.label_8.setObjectName(u"label_8")
-
-        self.formLayout.setWidget(0, QFormLayout.LabelRole, self.label_8)
-
-        self.b_box_padding = QDoubleSpinBox(self.layoutWidget_7)
+        self.label_8.setGeometry(QRect(14, 31, 84, 31))
+        self.label_8.setWordWrap(True)
+        self.b_box_padding = QDoubleSpinBox(self.nics_input)
         self.b_box_padding.setObjectName(u"b_box_padding")
+        self.b_box_padding.setGeometry(QRect(106, 31, 68, 24))
         self.b_box_padding.setSingleStep(0.500000000000000)
         self.b_box_padding.setValue(1.000000000000000)
-
-        self.formLayout.setWidget(0, QFormLayout.FieldRole, self.b_box_padding)
-
-        self.label_11 = QLabel(self.layoutWidget_7)
+        self.label_11 = QLabel(self.nics_input)
         self.label_11.setObjectName(u"label_11")
-
-        self.formLayout.setWidget(1, QFormLayout.LabelRole, self.label_11)
-
-        self.nics_padding = QDoubleSpinBox(self.layoutWidget_7)
+        self.label_11.setGeometry(QRect(14, 73, 84, 16))
+        self.nics_padding = QDoubleSpinBox(self.nics_input)
         self.nics_padding.setObjectName(u"nics_padding")
+        self.nics_padding.setGeometry(QRect(106, 73, 68, 24))
         self.nics_padding.setSingleStep(0.500000000000000)
         self.nics_padding.setValue(1.000000000000000)
-
-        self.formLayout.setWidget(1, QFormLayout.FieldRole, self.nics_padding)
-
         self.tabWidget.addTab(self.nics_input, "")
         self.input_control = QWidget()
         self.input_control.setObjectName(u"input_control")
@@ -863,7 +850,7 @@ class Ui_MainWindow(object):
 
         self.retranslateUi(MainWindow)
 
-        self.tabWidget.setCurrentIndex(1)
+        self.tabWidget.setCurrentIndex(2)
         self.stackedWidget.setCurrentIndex(1)
         self.mo_tab.setCurrentIndex(0)
 
@@ -974,7 +961,7 @@ class Ui_MainWindow(object):
         self.nics_add_plane.setText(QCoreApplication.translate("MainWindow", u"Add Plane", None))
         self.label_x.setText(QCoreApplication.translate("MainWindow", u"Points nx", None))
         self.label_y.setText(QCoreApplication.translate("MainWindow", u"Points ny", None))
-        self.label_8.setText(QCoreApplication.translate("MainWindow", u"Padding", None))
+        self.label_8.setText(QCoreApplication.translate("MainWindow", u"Bounding Box Padding", None))
         self.label_11.setText(QCoreApplication.translate("MainWindow", u"NICS Padding", None))
         self.tabWidget.setTabText(self.tabWidget.indexOf(self.nics_input), QCoreApplication.translate("MainWindow", u"NICS Input", None))
         self.gen_input.setText(QCoreApplication.translate("MainWindow", u"Gen Input", None))
