@@ -1,11 +1,9 @@
-from PySide6 import QtWidgets, QtCore, QtGui
-from PySide6.QtWidgets import QFileDialog, QColorDialog, QMessageBox, QMenu, QApplication, QWidget
-from pyvistaqt import QtInteractor 
-from PySide6.QtCore import (QStringListModel, Qt, QEvent,
-                             QCoreApplication, QPointF)
-from PySide6.QtGui import QColor, QCursor, QMouseEvent, QEnterEvent, QPointingDevice
-import time, os, platform
+import time
+import os
+import platform
+import sys
 from pathlib import Path
+
 import numpy as np
 import vtk
 import pyvista as pv
@@ -13,6 +11,12 @@ import matplotlib
 matplotlib.use('QtAgg')
 from matplotlib import colormaps
 import matplotlib.pyplot as plt
+
+from PySide6 import QtWidgets, QtCore, QtGui
+from PySide6.QtWidgets import QFileDialog, QColorDialog, QMessageBox, QMenu, QApplication, QWidget
+from PySide6.QtCore import QStringListModel, Qt, QEvent, QCoreApplication, QPointF
+from PySide6.QtGui import QColor, QCursor, QMouseEvent, QEnterEvent, QPointingDevice
+from pyvistaqt import QtInteractor
 
 from modules.draw import (draw_mol, ColormapDelegate, cpk_colors, cov_radii, default_radius)
 from modules.nics import plot_nics_data, plot_tensor
@@ -30,6 +34,10 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
 
         # 2. Create PyVista Plotter 
         self.plotter = QtInteractor(self.plot_widget) 
+        if sys.platform.startswith("linux"):
+            self.plotter.setAttribute(QtCore.Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+            self.plotter.setAttribute(QtCore.Qt.WidgetAttribute.WA_NoSystemBackground, True)
+            self.make_plotter_flicker_free(self.plotter)
         self.plotter.set_background("#19135BED")
         self.plotter.theme.font.color = "#888888"
         self.sb_text_color = (0.5, 0.5, 0.5)
@@ -185,6 +193,54 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 child.setStyleSheet("")
                 child.setFont(default_font)
 
+    def make_plotter_flicker_free(self, plotter):
+        """Bundles multiple render/update calls within one event cycle into a single frame."""
+        original_render = plotter.render
+        original_add_mesh = plotter.add_mesh
+        original_clear_actors = plotter.clear_actors
+
+        # Bind timer to 'self' (MainWindow) to ensure reliable execution in the Qt event loop
+        render_timer = QtCore.QTimer(self)
+        render_timer.setSingleShot(True)
+        render_timer.setInterval(0)
+
+        def execute_render():
+            plotter.suppress_rendering = False
+            original_render()
+            plotter.update()  # Force QOpenGLWidget buffer swap on Linux/X11
+
+        render_timer.timeout.connect(execute_render)
+
+        def deferred_render(*args, **kwargs):
+            force = kwargs.pop("force", False)
+            # Render synchronously if a video export is active or force=True is passed
+            if force or getattr(plotter, "mwriter", None) is not None:
+                return original_render(*args, **kwargs)
+            if not render_timer.isActive():
+                render_timer.start()
+
+        def deferred_add_mesh(*args, **kwargs):
+            # Immer render=False erzwingen (sowohl live als auch beim Video-Export)
+            kwargs["render"] = False
+            res = original_add_mesh(*args, **kwargs)
+            deferred_render()
+            return res
+
+        def deferred_clear_actors(*args, **kwargs):
+            was_suppressed = plotter.suppress_rendering
+            plotter.suppress_rendering = True
+            try:
+                res = original_clear_actors(*args, **kwargs)
+            finally:
+                plotter.suppress_rendering = was_suppressed
+            deferred_render()
+            return res
+
+        plotter.render = deferred_render
+        plotter.add_mesh = deferred_add_mesh
+        plotter.clear_actors = deferred_clear_actors
+    
+    # BDF Reader
     @staticmethod
     def _unpack_mesh(packed, scalar_name="Scalar"):
         if not packed:
@@ -193,7 +249,6 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         if "scalars" in packed:
             m.point_data[scalar_name] = packed["scalars"]
         return m
-
 
     #  ----  General Procedures  -------
     def prep_esp(self,v_min,v_max,esp_mesh,act_scalars, scalar_title="ESP [a.u.]", remove = True):
@@ -672,14 +727,17 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
         if mode == 'bld':
             header = "Export Blender *.glb"
             fname = "blender (*.glb)"
+            ext = '.glb'
         elif mode == 'pov':
             header = "Export POVRay *.inc"
             fname = "POVRay (*.inc)"
+            ext = '.inc'
         elif mode == 'mp4':
             header = "Export Video *.mp4"
             fname = "mp4 (*.mp4)"
+            ext = '.mp4'
         filename, _ = QFileDialog.getSaveFileName(
-                    None, header, f"{f_name}", fname
+                    None, header, f"{f_name}{ext}", fname
                     )
         if not filename: 
             return
@@ -977,119 +1035,138 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 plotter.deep_clean()
 
         elif mode == 'mp4':
-            # load Plugin
+            # 1. Load imageio ffmpeg plugin
             try:
                 import imageio.plugins.ffmpeg
             except ImportError:
                 pass
 
-            # set path
-            if platform.system() == "Darwin":
-                try:
-                    import imageio_ffmpeg
-                    os.environ["IMAGEIO_FFMPEG_EXE"] = imageio_ffmpeg.get_ffmpeg_exe()
-                except Exception:
-                    QMessageBox.critical(self, "Export Error", "FFmpeg not found.")
+            # 2. Point imageio to bundled ffmpeg binary (critical for macOS & Windows)
+            try:
+                import imageio_ffmpeg
+                os.environ["IMAGEIO_FFMPEG_EXE"] = imageio_ffmpeg.get_ffmpeg_exe()
+            except Exception:
+                if platform.system() in ("Darwin", "Windows"):
+                    QMessageBox.critical(self, "Export Error", "Bundled FFmpeg binary not found.")
                     return
 
             plotter = self.plotter
             fps = self.spin_fps.value()
             qual = self.spin_quality.value()
+            sys_platform = platform.system()
+            is_linux = (sys_platform == "Linux")
+            msg = ""
 
-            if platform.system() == "Darwin":
-                # 3. Start Movie-Writer 
-                # 'framerate'  (e.g. 15-24 FPS)
+            if (sys_platform != "Darwin") and qual > 8:
+                qual = 8
+                msg = " (quality capped at 8 for Linux/Win compatibility)"
+                self.lineEdit.setText("⚠️ Quality parameter reduced to '8' for Linux/Win compatibility")
+
+            if sys_platform == "Darwin":
+                # 3. Start Movie-Writer on macOS
                 plotter.open_movie(filename, framerate=fps, quality=qual, macro_block_size=1)
             else:
-                plotter.render()
+                # Activate OpenGL context & render synchronously before reading image dimensions
+                plotter.render_window.MakeCurrent()
+                plotter.render_window.Render()
                 h, w, _ = plotter.image.shape
                 w_target, h_target = w // 2 * 2, h // 2 * 2
-                plotter.open_movie(filename, framerate=fps, 
-                                quality=qual, 
-                                macro_block_size=None
-                                #ffmpeg_params=['-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2']
-                            )
+                plotter.open_movie(
+                    filename,
+                    framerate=fps,
+                    quality=qual,
+                    macro_block_size=None,
+                )
+
             # ProgressBar
             self.progressBar.setVisible(True)
             self.abort.setVisible(True)
-            self.progressBar.setFormat("Video Export started... %p%") 
+            self.progressBar.setFormat("Video Export started... %p%")
             self.progressBar.setRange(0, length)
 
             self.autoscale.setChecked(False)
+            self._is_exporting = True
 
-            self._is_exporting = True  # Flag to indicate that an export is in progress (used in step_select to prevent GUI updates during export)
+            if is_linux:
+                plotter.setUpdatesEnabled(False)
 
-            # 4. Iterate through frames
-            for i in range(length):
-                plotter.clear_actors()
+            try:
+                # 4. Iterate through frames
+                for i in range(length):
+                    if is_linux:
+                        plotter.suppress_rendering = True
 
-                # === THE SYNCHRONOUS SAFTEY NET ===
-                # If the user clicked the abort button, processEvents() caught it,
-                # and we can break the loop instantly!
-                if getattr(self, 'abort_export', False):
-                    # 1. Close the movie writer context if PyVista has it open.
-                    # This unlocks the file handle in Windows/Linux instantly!
-                    if hasattr(self.plotter, 'mwriter') and self.plotter.mwriter is not None:
-                        try:
-                            self.plotter.close_movie()
-                        except Exception as e:
-                            self.lineEdit.setText(f"❌ Safe movie closure warning: {e}")
+                    try:
+                        plotter.clear_actors()
 
-                    # 2. Forcefully delete the half-written MP4 file from disk
-                    if filename and os.path.exists(filename):
-                        try:
-                            os.remove(filename)
-                            self.lineEdit.setText(f"⚠️ MP4 Export aborted. Unfinished animation file safely deleted: {os.path.basename(filename)}")
-                        except Exception as e:
-                            self.lineEdit.setText(f"⚠️ MP4 Export aborted. Could not delete temporary MP4 file: {e}")
+                        # === THE SYNCHRONOUS SAFETY NET ===
+                        if getattr(self, 'abort_export', False):
+                            if hasattr(plotter, 'mwriter') and plotter.mwriter is not None:
+                                try:
+                                    plotter.mwriter.close()
+                                except Exception as e:
+                                    self.lineEdit.setText(f"❌ Safe movie closure warning: {e}")
 
-                    # 3. Reset GUI
-                    self.progressBar.setRange(0, 100)
-                    self.progressBar.setValue(0)
-                    self.progressBar.setVisible(False)
-                    self.abort.setVisible(False)
-                    self._redraw_and_render(self.data_)
-                    return  # Clean exit
+                            if filename and os.path.exists(filename):
+                                try:
+                                    os.remove(filename)
+                                    self.lineEdit.setText(f"⚠️ MP4 Export aborted. Unfinished animation file safely deleted: {os.path.basename(filename)}")
+                                except Exception as e:
+                                    self.lineEdit.setText(f"⚠️ MP4 Export aborted. Could not delete temporary MP4 file: {e}")
 
-                self.id = i
+                            self.progressBar.setRange(0, 100)
+                            self.progressBar.setValue(0)
+                            self.progressBar.setVisible(False)
+                            self.abort.setVisible(False)
+                            self._redraw_and_render(self.data_)
+                            return
 
-                # Update the step_view to reflect the current frame in the GUI
-                idx = self.step_model.index(i, 0)
-                self.step_view.setCurrentIndex(idx)
-                self.step_view.scrollTo(idx)
+                        self.id = i
 
-                self.plot(reset=False)
+                        # Update the step_view to reflect the current frame in the GUI
+                        idx = self.step_model.index(i, 0)
+                        self.step_view.setCurrentIndex(idx)
+                        self.step_view.scrollTo(idx)
 
-                if platform.system() == "Darwin":
-                    # capture picture
-                    plotter.write_frame()
-                else:
-                    current_img = plotter.image
-                    current_img = current_img[:h_target, :w_target]
-                    plotter.mwriter.append_data(current_img)
+                        # Calls your existing plot method untouched!
+                        self.plot(reset=False)
+                    finally:
+                        if is_linux:
+                            plotter.suppress_rendering = False
 
-                # GUI Update
-                self.progressBar.setValue(i + 1)
-                QtWidgets.QApplication.processEvents()
+                    if sys_platform == "Darwin":
+                        plotter.write_frame()
+                    else:
+                        plotter.render_window.MakeCurrent()
+                        plotter.render_window.Render()
+                        current_img = plotter.image
+                        current_img = current_img[:h_target, :w_target]
+                        plotter.mwriter.append_data(current_img)
+
+                    # GUI Update
+                    self.progressBar.setValue(i + 1)
+                    QtWidgets.QApplication.processEvents()
+
+            finally:
+                self._is_exporting = False
+                if is_linux:
+                    plotter.setUpdatesEnabled(True)
+                    plotter.update()
 
             # 5. Finish
             try:
-                # if mwriter is directly available (Standard )
                 if hasattr(plotter, 'mwriter') and plotter.mwriter:
                     plotter.mwriter.close()
                 else:
-                    # Fallback for QtInteractor
-                    plotter.close() # closes Movie-Stream and the internal window
-                    # plotter still needed
-                    plotter.render() 
-                self.lineEdit.setText("✅ MP4 Export completed.")
+                    plotter.close()
+                    plotter.render()
+                self.lineEdit.setText(f"✅ MP4 Export completed.{msg}")
             except Exception as e:
                 self.lineEdit.setText(f"❌ Error during MP4 Export: {e}")
 
             self.progressBar.setVisible(False)
             self.abort.setVisible(False)
             self._redraw_and_render(self.data_)
-            self._is_exporting = False  # Reset the export flag
 
     def abort_clicked(self):
         self.abort_export = True

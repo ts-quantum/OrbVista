@@ -2,7 +2,7 @@ from PySide6 import QtWidgets, QtCore, QtGui
 from PySide6.QtWidgets import QFileDialog, QColorDialog, QMessageBox
 from PySide6.QtGui import QColor
 from pyvistaqt import QtInteractor 
-import os
+import os, sys
 import numpy as np
 import vtk
 import pyvista as pv
@@ -48,6 +48,10 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
 
         for i, widget in enumerate(self.geo_widgets):
             plt = QtInteractor(widget)
+            if sys.platform.startswith("linux"):
+                plt.setAttribute(QtCore.Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+                plt.setAttribute(QtCore.Qt.WidgetAttribute.WA_NoSystemBackground, True)
+                self.make_plotter_flicker_free(plt)
             plt.set_background("#19135B") # Background
             plt.add_axes()
             if widget.layout() is None:
@@ -128,6 +132,53 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
         if self.focusWidget() is not None:
             self.focusWidget().clearFocus()
         self.setFocus()
+
+    def make_plotter_flicker_free(self, plotter):
+        """Bundles multiple render/update calls within one event cycle into a single frame."""
+        original_render = plotter.render
+        original_add_mesh = plotter.add_mesh
+        original_clear_actors = plotter.clear_actors
+
+        # Bind timer to 'self' (MainWindow) to ensure reliable execution in the Qt event loop
+        render_timer = QtCore.QTimer(self)
+        render_timer.setSingleShot(True)
+        render_timer.setInterval(0)
+
+        def execute_render():
+            plotter.suppress_rendering = False
+            original_render()
+            plotter.update()  # Force QOpenGLWidget buffer swap on Linux/X11
+
+        render_timer.timeout.connect(execute_render)
+
+        def deferred_render(*args, **kwargs):
+            # Render synchronously if a video export is currently active
+            if getattr(plotter, "mwriter", None) is not None:
+                return original_render(*args, **kwargs)
+            if not render_timer.isActive():
+                render_timer.start()
+
+        def deferred_add_mesh(*args, **kwargs):
+            # Prevent intermediate renders while adding individual meshes
+            if getattr(plotter, "mwriter", None) is None:
+                kwargs["render"] = False
+            res = original_add_mesh(*args, **kwargs)
+            deferred_render()
+            return res
+
+        def deferred_clear_actors(*args, **kwargs):
+            # Prevent drawing an empty frame right after clearing actors
+            plotter.suppress_rendering = True
+            try:
+                res = original_clear_actors(*args, **kwargs)
+            finally:
+                plotter.suppress_rendering = False
+            deferred_render()
+            return res
+
+        plotter.render = deferred_render
+        plotter.add_mesh = deferred_add_mesh
+        plotter.clear_actors = deferred_clear_actors
 
     def closeEvent(self, event):
         """
@@ -672,7 +723,7 @@ class NEB_Tool(QtWidgets.QDialog, Ui_Form):
                 print(f"Error writing MOP-File: {e}")
 
     def handle_save_image(self, idx):
-        path, _ = QFileDialog.getSaveFileName(None, "Save Image", "image", "Image (*.png)")
+        path, _ = QFileDialog.getSaveFileName(None, "Save Image", "image.png", "Image (*.png)")
         if path:
             self.geo_plotters[idx].screenshot(path)
             self.lineEdit.setText(f"✅ image saved, {os.path.basename(path)}")

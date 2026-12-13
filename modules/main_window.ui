@@ -66,7 +66,7 @@
      <enum>QTabWidget::Rounded</enum>
     </property>
     <property name="currentIndex">
-     <number>2</number>
+     <number>0</number>
     </property>
     <widget class="QWidget" name="mol_editor">
      <attribute name="title">
@@ -350,95 +350,6 @@ Opacity %</string>
       <property name="title">
        <string>Volumetric Grid Layout (requires update)</string>
       </property>
-      <widget class="QWidget" name="layoutWidget_1">
-       <property name="geometry">
-        <rect>
-         <x>6</x>
-         <y>30</y>
-         <width>179</width>
-         <height>128</height>
-        </rect>
-       </property>
-       <layout class="QFormLayout" name="formLayout_2">
-        <item row="0" column="0">
-         <widget class="QLabel" name="label_31">
-          <property name="text">
-           <string>Grid Padding (Å)</string>
-          </property>
-         </widget>
-        </item>
-        <item row="0" column="1">
-         <widget class="QDoubleSpinBox" name="spin_padding">
-          <property name="singleStep">
-           <double>0.500000000000000</double>
-          </property>
-          <property name="value">
-           <double>4.000000000000000</double>
-          </property>
-         </widget>
-        </item>
-        <item row="1" column="0">
-         <widget class="QLabel" name="label_32">
-          <property name="text">
-           <string>Points nx</string>
-          </property>
-         </widget>
-        </item>
-        <item row="1" column="1">
-         <widget class="QSpinBox" name="spin_nx">
-          <property name="minimum">
-           <number>2</number>
-          </property>
-          <property name="singleStep">
-           <number>5</number>
-          </property>
-          <property name="value">
-           <number>50</number>
-          </property>
-         </widget>
-        </item>
-        <item row="2" column="0">
-         <widget class="QLabel" name="label_42">
-          <property name="text">
-           <string>Points ny</string>
-          </property>
-         </widget>
-        </item>
-        <item row="2" column="1">
-         <widget class="QSpinBox" name="spin_ny">
-          <property name="minimum">
-           <number>2</number>
-          </property>
-          <property name="singleStep">
-           <number>5</number>
-          </property>
-          <property name="value">
-           <number>50</number>
-          </property>
-         </widget>
-        </item>
-        <item row="3" column="0">
-         <widget class="QLabel" name="label_43">
-          <property name="text">
-           <string>Points nz</string>
-          </property>
-         </widget>
-        </item>
-        <item row="3" column="1">
-         <widget class="QSpinBox" name="spin_nz">
-          <property name="minimum">
-           <number>2</number>
-          </property>
-          <property name="singleStep">
-           <number>5</number>
-          </property>
-          <property name="value">
-           <number>50</number>
-          </property>
-         </widget>
-        </item>
-       </layout>
-      </widget>
       <widget class="QWidget" name="layoutWidget_2">
        <property name="geometry">
         <rect>
@@ -497,13 +408,138 @@ Opacity %</string>
         </item>
        </layout>
       </widget>
+      <widget class="QSpinBox" name="spin_ny">
+       <property name="geometry">
+        <rect>
+         <x>107</x>
+         <y>99</y>
+         <width>61</width>
+         <height>24</height>
+        </rect>
+       </property>
+       <property name="minimum">
+        <number>2</number>
+       </property>
+       <property name="singleStep">
+        <number>5</number>
+       </property>
+       <property name="value">
+        <number>50</number>
+       </property>
+      </widget>
+      <widget class="QLabel" name="label_42">
+       <property name="geometry">
+        <rect>
+         <x>40</x>
+         <y>99</y>
+         <width>56</width>
+         <height>16</height>
+        </rect>
+       </property>
+       <property name="text">
+        <string>Points ny</string>
+       </property>
+      </widget>
+      <widget class="QLabel" name="label_31">
+       <property name="geometry">
+        <rect>
+         <x>11</x>
+         <y>31</y>
+         <width>101</width>
+         <height>16</height>
+        </rect>
+       </property>
+       <property name="text">
+        <string>Grid Padding (Å)</string>
+       </property>
+      </widget>
+      <widget class="QLabel" name="label_43">
+       <property name="geometry">
+        <rect>
+         <x>40</x>
+         <y>133</y>
+         <width>56</width>
+         <height>16</height>
+        </rect>
+       </property>
+       <property name="text">
+        <string>Points nz</string>
+       </property>
+      </widget>
+      <widget class="QDoubleSpinBox" name="spin_padding">
+       <property name="geometry">
+        <rect>
+         <x>120</x>
+         <y>31</y>
+         <width>68</width>
+         <height>24</height>
+        </rect>
+       </property>
+       <property name="singleStep">
+        <double>0.500000000000000</double>
+       </property>
+       <property name="value">
+        <double>4.000000000000000</double>
+       </property>
+      </widget>
+      <widget class="QLabel" name="label_32">
+       <property name="geometry">
+        <rect>
+         <x>40</x>
+         <y>65</y>
+         <width>56</width>
+         <height>16</height>
+        </rect>
+       </property>
+       <property name="text">
+        <string>Points nx</string>
+       </property>
+      </widget>
+      <widget class="QSpinBox" name="spin_nx">
+       <property name="geometry">
+        <rect>
+         <x>107</x>
+         <y>65</y>
+         <width>61</width>
+         <height>24</height>
+        </rect>
+       </property>
+       <property name="minimum">
+        <number>2</number>
+       </property>
+       <property name="singleStep">
+        <number>5</number>
+       </property>
+       <property name="value">
+        <number>50</number>
+       </property>
+      </widget>
+      <widget class="QSpinBox" name="spin_nz">
+       <property name="geometry">
+        <rect>
+         <x>107</x>
+         <y>133</y>
+         <width>61</width>
+         <height>24</height>
+        </rect>
+       </property>
+       <property name="minimum">
+        <number>2</number>
+       </property>
+       <property name="singleStep">
+        <number>5</number>
+       </property>
+       <property name="value">
+        <number>50</number>
+       </property>
+      </widget>
      </widget>
      <widget class="QSpinBox" name="spin_opacity">
       <property name="geometry">
        <rect>
         <x>280</x>
         <y>60</y>
-        <width>51</width>
+        <width>61</width>
         <height>24</height>
        </rect>
       </property>
@@ -784,9 +820,9 @@ Opacity %</string>
       <widget class="QWidget" name="layoutWidget_4">
        <property name="geometry">
         <rect>
-         <x>10</x>
+         <x>0</x>
          <y>80</y>
-         <width>166</width>
+         <width>181</width>
          <height>26</height>
         </rect>
        </property>

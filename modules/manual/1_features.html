@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{title}</title>
+    <link rel="stylesheet" href="./src/style.css">
+    
+    <!-- Local Prism.js CSS core library for code theme visualization -->
+    <link rel="stylesheet" href="./src/prism_coy.css">
+    <!-- Include MathJax for beautiful chemical and mathematical formulas -->
+    <!-- MathJax Configuration: Enables single dollar signs $...$ for inline math -->
+    <script>
+        window.MathJax = {
+            tex: {
+                inlineMath: [['$', '$'], ['\\(', '\\)']]
+            }
+        };
+    </script>
+    <!-- Link directly to your local mathjax.js file -->
+    <script id="MathJax-script" async src="./src/tex-chtml.js"></script>
+    <!-- Include SmilesDrawer for inline molecule rendering -->
+    <script src="./src/smiles-drawer.js"></script>
+
+</head>
+<body>
+
+    <!-- Global Layout Top Header Bar -->
+    <div class="global-header">
+        <!-- ++++++++ Site Logo +++++++++++++++++++ -->
+        <img src="./media/logo.png" alt="Site Logo" class="app-logo">
+        <!-- ++++++++ Site Main Title +++++++++++++++++++ -->
+        <span class="app-title">HTML Example Project</span>
+    </div>
+
+    <!-- Main Viewport Layout Component Flex Grid -->
+    <div class="app-layout">
+        <div class="sidebar">
+    <div class="sidebar-scroll-area">
+        <div class="sidebar-title">Navigation</div>
+        <div class="menu-category" onclick="toggleCategory('cat_general')">📁 General</div>
+        <div class="submenu" id="cat_general">
+            <a href="index.html" id="link-index">📝 Introduction</a>
+            <a href="1_features.html" id="link-1_features">🚀 Features and Functions</a>
+        </div>
+        <div class="menu-category" onclick="toggleCategory('cat_qc')">📁 Molecule Editor</div>
+        <div class="submenu" id="cat_qc">
+            <a href="2_basic_editing.html" id="link-2_basic_editing">🛠️ Basic Editing</a>
+            <a href="3_templates.html" id="link-3_templates">⌬ Templates</a>
+        </div>
+    </div>
+    <div class="sidebar-legal-area">
+    </div>
+</div>
+
+        <div class="main-content">
+    <h1>🚀 Features and Functions</h1>
+    <p class="running-text">=====================================================================
+ORBVISTA GRAPHICAL USER INTERFACE (GUI) - MAIN MENU BAR STRUCTURE
+=====================================================================
+
+1. APP MENU (Application & Global State Control)
+   Provides commands to manage the overall application lifecycle and persistent states.
+   - Save Session      : Dumps the complete state (camera view, active meshes, configs).
+   - Load Session      : Restores a previously saved visualization environment.
+   - Open Template DB  : Loads Template Database (*.obd) in Molecule Editor Tab; 
+                         user-defined template databases can be created using 'Template Editor' Tab.
+   - Quit              : Safely terminates the application.
+
+2. FILE MENU (Data Ingestion & Import Pipeline)
+   The primary entry point for reading atomistic geometries, electronic structure logs, and volumetric grids.
+   - Import XYZ        : Imports Cartesian molecular geometries (single point or trajectory).
+   - Import Z-MATRIX   : Reads internal coordinate topologies.
+   - Import LOG        : Parses standard output logs from quantum chemistry codes 
+                         (ORCA, NWChem, Psi4, MOPAC, PySCF NICS - from OrbVista created inputs).
+   - Load MO Cube      : Loads Gaussian-style CUBE grids containing Molecular Orbitals.
+   - Load Density Cube : Loads CUBE grids for electron density distributions.
+   - Load ESP Cube     : Loads CUBE grids containing Electrostatic Potentials.
+   - Load Band Cube (GPAW) : Specialized volumetric grid loader for GPAW band structures.
+   - Load Density Cube (GPAW) : Volumetric density loader tailored for GPAW outputs.
+   - Load ESP Cube (GPAW)  : Volumetric ESP loader tailored for GPAW outputs.
+   - Load MOLDEN File  : Ingests Molden formats for wavefunctions.
+   - Load FCHK File    : Parses Gaussian Formatted Checkpoint files for structural analysis.
+
+3. PLOT MENU (Visualization & Scalar/Vector Field Rendering)
+   Maps loaded data onto specific visual 3D representations inside the PyVista canvas.
+   - MO/Dens/Band (Cube) : Renders isosurfaces from loaded spatial volumetric CUBE grids.
+   - ESP (Cube)        : Maps electrostatic potentials as colored isosurfaces or properties.
+   - Molecular Orbitals (Wavefunction)   : Generates 3D Molecular Orbitals from parsed Molden/FCHK wavefunctions.
+   - Electrostatic Potential (Wavefunction) : Computes and maps ESP properties from parsed wavefunctions.
+   - Electron Density (Wavefunction)     : Renders total electron density boundaries from molecular structures.
+   - Spin Density (Wavefunction)         : Renders alpha-beta electron spin polarization surfaces.
+   - Mapped Spin Density (Wavefunction) : Projects spin densities as color-mapped fields onto other isosurfaces.
+   - Nucleus Independent Chemical Shift   : Features specialized 3D layouts, supporting both dynamic 
+                         Isosurfaces (ISO) and independent tensor maps (NICS_zz normal arrows).
+
+4. EXPORT MENU (File Conversion & Production-Ready Output)
+   Handles downstream exporting for chemical data sharing or external high-fidelity rendering.
+   - Export XYZ File    : Exports the current modified active coordinates as a standard XYZ file
+                          (for trajectories: only currently active step).
+                          automatic re-naming for OrbVista-generated molecules only!
+   - Export MOPAC Z-Matrix : Converts the active configuration into a MOPAC-compliant Z-Matrix
+                          (for trajectories: only currently active step).
+   - Save Image (Render) : Captures a high-resolution snapshot (*.png) of the active 3D viewport.
+   - Export to Povray   : Generates a ray-tracing scene file (*.inc) for POV-Ray rendering engines.
+   - Export to Blender  : Exports the active scene as a mesh file (*.glb) optimized for Blender workflows.
+   - Export Standard Cube : Dumps active grid data arrays back into a standard CUBE file.
+   - Export ESP Cube    : Dumps modified electrostatic potential maps into a specialized CUBE file.
+   - Export Vibration Animation : Compiles and exports structure trajectories for vibrational modes
+                          (*.mp4, *.glb, *.inc).
+
+5. ANALYSIS MENU (Geometric Paths & Scalar Field Processing)
+   Advanced toolsets for evaluation, geometric navigation, and structural processing.
+   - 2D Plane Slicing   : Provides dynamic clipping planes to inspect inside 3D scalar fields
+                          (interactive Slicing planes for ESP, MO, Density, NICS with 3D and 2D Viewport).
+   - NEB (Nudged Elastic Band) Tool : Launches the NEB Helper Tool to prepare Inputs for NEB calculations,
+                          synchronize Atom Order/Numbering (manually or automapping via Geometry Overlay),
+                          and optionally suggests TS candidates via linear interpolation.
+
+6. HELP MENU (Documentation & Attribution)
+   User support and software release information.
+   - User Manual        : Opens the comprehensive user guide.
+   - Credits & About    : Displays authorship, license details, and software version history.
+=====================================================================
+</p>
+</div>
+
+    </div>
+
+    <!-- Core asset runtime engine script components execution -->
+    <script src="./src/prism_coy.js"></script>
+
+    
+    <!-- UI State Navigation Menu Interactivity Handling Engine -->
+    <script>
+        function toggleCategory(id) {
+            var submenu = document.getElementById(id);
+            var currentDisplay = window.getComputedStyle(submenu).display;
+            
+            if (currentDisplay === "flex" || currentDisplay === "block") {
+                submenu.style.display = "none";
+                localStorage.setItem(id, "closed");
+            } else {
+                submenu.style.display = "flex";
+                localStorage.setItem(id, "open");
+            }
+        }
+
+        document.addEventListener("DOMContentLoaded", function() {
+            // 1. Restore Sidebar State
+            var submenus = document.querySelectorAll('.submenu');
+            submenus.forEach(function(submenu) {
+                var state = localStorage.getItem(submenu.id);
+                if (state === "closed") submenu.style.display = "none";
+                else submenu.style.display = "flex";
+            });
+
+            // 2. Inline SMILES & Reaction Parser (HTML-Entity, Arrow & Plus Safe)
+            if (typeof SmilesDrawer !== 'undefined') {
+                var uniqueCounter = 0;
+                
+                // Helper function to build a single canvas string
+                function makeCanvas(smiles, prefix) {
+                    uniqueCounter++;
+                    let cleanSmiles = smiles.trim();
+                    let id = "inline-smiles-" + prefix + "-" + uniqueCounter;
+                    return '<canvas id="' + id + '" data-inline-smiles="' + cleanSmiles + '" class="inline-molecule"></canvas>';
+                }
+
+                // FIXED: Added 'td' so the parser inspects scientific table cells as well!
+                document.querySelectorAll('.running-text, td').forEach(function(paragraph) {
+                    let textContent = paragraph.innerHTML;
+                    let parts = textContent.split("[smiles:");
+                    
+                    if (parts.length > 1) {
+                        let newHtml = parts.slice(0, 1).join(""); 
+                        
+                        for (let i = 1; i < parts.length; i++) {
+                            let chunk = parts[i]; 
+                            let endIdx = chunk.indexOf("]");
+                            
+                            let raw_smiles_code = chunk.substring(0, endIdx);
+                            let remainingText = chunk.substring(endIdx + 1);
+                            
+                            // Clean HTML entities (convert &gt; back to >)
+                            let smiles_code = raw_smiles_code.split("&gt;").join(">");
+                            smiles_code = smiles_code.split("&lt;").join("<");
+                            
+                            let injection = "";
+                            
+                            // Check if it's a reaction containing ">>"
+                            if (smiles_code.includes(">>")) {
+                                let reactionParts = smiles_code.split(">>");
+                                let reactantPart = reactionParts.slice(0, 1).join("");
+                                let productPart = reactionParts.slice(1, 2).join("");
+                                
+                                // Process Reactants (check for a free "+")
+                                let reactantBlock = "";
+                                if (reactantPart.includes("+") && !reactantPart.includes("[") && !reactantPart.includes("]")) {
+                                    let items = reactantPart.split("+");
+                                    let subCanvases = [];
+                                    for(let j=0; j<items.length; j++) {
+                                        subCanvases.push(makeCanvas(items[j], "re-a"));
+                                    }
+                                    reactantBlock = subCanvases.join('<span class="reaction-operator">+</span>');
+                                } else {
+                                    reactantBlock = makeCanvas(reactantPart, "re-a");
+                                }
+                                
+                                // Process Products (check for a free "+")
+                                let productBlock = "";
+                                if (productPart.includes("+") && !productPart.includes("[") && !productPart.includes("]")) {
+                                    let items = productPart.split("+");
+                                    let subCanvases = [];
+                                    for(let j=0; j<items.length; j++) {
+                                        subCanvases.push(makeCanvas(items[j], "re-b"));
+                                    }
+                                    productBlock = subCanvases.join('<span class="reaction-operator">+</span>');
+                                } else {
+                                    productBlock = makeCanvas(productPart, "re-b");
+                                }
+                                
+                                injection = reactantBlock + '<span class="reaction-arrow">➔</span>' + productBlock;
+                                
+                            } else if (smiles_code.includes("+") && !smiles_code.includes("[") && !smiles_code.includes("]")) {
+                                // Standalone list of molecules separated by a plus (outside reactions)
+                                let items = smiles_code.split("+");
+                                let subCanvases = [];
+                                for(let j=0; j<items.length; j++) {
+                                    subCanvases.push(makeCanvas(items[j], "mo"));
+                                }
+                                injection = subCanvases.join('<span class="reaction-operator">+</span>');
+                            } else {
+                                // Regular standalone single molecule
+                                injection = makeCanvas(smiles_code, "mo");
+                            }
+                            
+                            newHtml += injection + remainingText;
+                        }
+                        paragraph.innerHTML = newHtml;
+                    }
+                });
+
+                // 3. Dynamically measure, scale and render each canvas node proportionally
+                document.querySelectorAll('canvas[data-inline-smiles]').forEach(function(canvas) {
+                    let code = canvas.getAttribute('data-inline-smiles');
+                    
+                    let baseLength = code.length;
+                    let ringCount = (code.split("1").length - 1) + (code.split("2").length - 1);
+                    let branchCount = (code.split("(").length - 1) + (code.split(")").length - 1);
+                    let effectiveLength = baseLength - (ringCount * 0.8) - (branchCount * 0.5);
+                    
+                    let calculatedWidth = Math.max(55, Math.min(180, effectiveLength * 7 + 28));
+                    
+                    let scaleFactor = 3;
+                    canvas.width = calculatedWidth * scaleFactor;
+                    canvas.height = 48 * scaleFactor;
+                    
+                    canvas.style.width = calculatedWidth + "px";
+                    canvas.style.height = "48px";
+                    
+                    let localDrawer = new SmilesDrawer.Drawer({ 
+                        width: calculatedWidth * scaleFactor, 
+                        height: 48 * scaleFactor, 
+                        bondThickness: 1.2 * scaleFactor, 
+                        fontSizeLarge: 11 * scaleFactor,  
+                        fontSizeSmall: 7 * scaleFactor,
+                        compactNotations: true 
+                    });
+                    
+                    SmilesDrawer.parse(code, function(tree) {
+                        localDrawer.draw(tree, canvas.id, 'light', false);
+                    });
+                });
+            }
+        });
+    </script>
+</body>
+</html>
