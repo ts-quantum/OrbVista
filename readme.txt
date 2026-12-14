@@ -105,7 +105,7 @@ POV-Ray Team (2013). Persistence of Vision Raytracer (Version 3.7) [Computer sof
 
     python3 main.py
 
-Note: Precompiled executable is available for macOS, for Linux arm64, and Linux x64 see 'MolSuite'
+Note: Precompiled executable is available for macOS, for Windows x64, Linux arm64, and Linux x64 see 'MolSuite'
 
 ## License
 

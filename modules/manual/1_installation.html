@@ -85,37 +85,50 @@
     <p class="running-text">There are several ways to install and run <b>OrbVista</b>, depending on your operating system and preferences:
 
 <b>1. macOS (Pre-Compiled Application Bundle):</b>
-- Download OrbVista_macos_arm64.zip from the <b>OrbVista Releases</b> page on GitHub.
-- Unpack the archive and move OrbVista.app into your <b>Applications</b> folder.
+- Download <i>OrbVista_macos_arm64.zip</i> from the <b>OrbVista Releases</b> page on GitHub.
+- Unpack the archive and move <i>OrbVista.app</i> into your <b>Applications</b> folder.
 - Launch <b>OrbVista</b> directly from Applications or Spotlight.
 
-<b>2. Linux — MoleculeSuite Standalone Bundle (x86_64 & ARM64):</b>
-Due to the complex native graphics and quantum chemistry libraries used in this project (VTK, PyVista, Qt6/PySide6, PySCF), standalone pre-packaged <b>MoleculeSuite</b> bundles (containing both <b>MolVista</b> and <b>OrbVista</b> with a fully isolated Python environment) are provided for maximum stability across Linux distributions (Ubuntu, Fedora, etc.):
-- Download the archive matching your architecture from the <b>MoleculeSuite Releases</b> page:
-  * MolSuite_Linux_x86_64.tar.xz (Standard PCs / Intel / AMD)
-  * MolSuite_Linux_ARM64.tar.xz (ARM64 devices, e.g., Raspberry Pi, Pinebook, Fedora ARM)
+<b>2. Linux — MolSuite Standalone Bundle (x86_64 &amp; ARM64):</b>
+Because no single compiled binary can be provided for Linux due to the complex native graphics and quantum chemistry stack (VTK, PyVista, Qt6/PySide6, PySCF), standalone pre-packaged <b>MolSuite</b> bundles (containing both <b>MolVista</b> and <b>OrbVista</b> with an isolated Python environment) are available on the <b>MolSuite Releases</b> page:
+- Download the archive matching your architecture:
+  * <i>MolSuite_Linux_x86_64.tar.xz</i> (Standard PCs: Intel / AMD)
+  * <i>MolSuite_Linux_ARM64.tar.xz</i> (ARM64 devices: Apple Silicon / Asahi Linux, Raspberry Pi, Pinebook, Fedora ARM)
 - Extract the archive:
   <i>tar -xJvf MolSuite_Linux_ARCH.tar.xz</i>
   <i>cd MolSuite_Linux_ARCH</i>
-- Run the desktop integration script (verify/adjust the installation paths inside the *.desktop files if needed):
+- Run the setup script to unpack the environment, configure paths, and register desktop menu entries (adjust <i>BIN_DIR</i> inside <i>setup_all.sh</i> if needed):
   <i>bash setup_all.sh</i>
 - Launch <b>OrbVista</b>:
-  * From Desktop: Open <b>OrbVista</b> directly from your application launcher.
-  * From Terminal: <i>./OrbVista_run</i>
+  * <b>From Application Menu:</b> Launch <b>OrbVista</b> directly from your desktop launcher.
+  * <b>From Terminal:</b> <i>./OrbVista_run</i>
+- <i>(Note: On Debian/Ubuntu-based systems, ensure the standard X11/XCB runtime libraries such as libxcb-cursor0 and libxkbcommon-x11-0 are installed. For Remote Desktop / legacy OpenGL, prefix with LIBGL_ALWAYS_SOFTWARE=1.)</i>
 
-<b>3. Linux — Lightweight Manual Setup via Conda / Mamba:</b>
-If you prefer to avoid downloading the full pre-packaged bundle (~600 MB), you can build the isolated environment locally using <b>Miniconda / Mamba</b>:
-- Install Miniconda3 or Miniforge and open a new terminal session.
-- Create the local environment from the provided environment.yml:
+<b>3. Windows — MolSuite Standalone Bundle (x64):</b>
+A self-contained standalone bundle with a pre-built Python environment is provided for Windows via the <b>MolSuite Releases</b> page:
+- Download and extract <i>MolSuite_Win.7z</i> (e.g., using 7-Zip).
+- Inside the extracted folder, extract <i>env.zip</i> into a subfolder named <b>env</b> (so that <i>./env</i>, <i>./MolVista</i>, <i>./OrbVista</i>, and the <i>.vbs</i>/<i>.bat</i>/<i>.ico</i> files reside in the same root directory).
+- Double-click <i>orbvista.vbs</i> (or <i>molvista.vbs</i>) to launch silently without a background console window <i>(initial startup may take 1&ndash;2 seconds)</i>.
+- <i>(Optional)</i> Right-click <i>orbvista.vbs</i> &rarr; <b>Create shortcut</b>, move it to your Desktop, and assign <i>orbvista.ico</i> via <b>Properties &rarr; Change Icon</b>.
+
+<b>4. Linux &amp; Windows — Lightweight Manual Setup via Conda / Mamba:</b>
+If you prefer to avoid downloading the full pre-packaged bundle (~600 MB), you can build the isolated environment locally using <b>Miniforge3 / Miniconda3</b> and the <i>environment.yml</i> provided in the <b>MolSuite</b> repository:
+- Install Miniforge3 or Miniconda3 and open a new terminal session.
+- Create the local environment from <i>environment.yml</i>:
   <i>mamba env create --prefix ./env -f environment.yml</i>
-- Activate the environment and launch OrbVista:
-  <i>conda activate ./env</i>
-  <i>python main.py</i>
-- (Optional) Package for portability using conda-pack:
-  <i>conda install conda-pack</i>
-  <i>conda-pack -p ./env -o "orbvista_env.tar.gz"</i>
+- Launch the application:
+  * <b>Option A (From inside the active environment):</b>
+    <i>conda activate ./env</i>
+    <i>cd OrbVista</i>
+    <i>python main.py</i>
+    <i>(On Windows, if Qt platform plugins are not detected automatically, run: set "QT_PLUGIN_PATH=%CONDA_PREFIX%\Library\lib\qt6\plugins")</i>
+  * <b>Option B (Direct launch using the MolSuite launcher scripts):</b>
+    Run <i>./OrbVista_run</i> on Linux, or double-click <i>orbvista.vbs</i> on Windows.
+- <i>(Optional)</i> Package for portability using <i>conda-pack</i>:
+  <i>conda install -c conda-forge conda-pack</i>
+  <i>conda-pack -p ./env -o "your_env.tar.gz"</i>
 
-<b>4. Running Directly via Python (pip / venv):</b>
+<b>5. Running Directly via Python (pip / venv):</b>
 - Clone the OrbVista repository and enter the project directory:
   <i>git clone https://github.com/ts-quantum/OrbVista</i>
   <i>cd OrbVista</i>
@@ -124,11 +137,10 @@ If you prefer to avoid downloading the full pre-packaged bundle (~600 MB), you c
 - Start OrbVista:
   <i>python3 main.py</i>
 
-<b>Distribution & License Summary:</b>
+<b>Distribution &amp; License Summary:</b>
 - <b>License:</b> <b>OrbVista</b> is distributed under the <b>MIT License</b> (see LICENSE for details). Third-party libraries (MIT, BSD, Apache 2.0, PSF, GNU LGPL v3) are respected; in compliance with the <b>GNU LGPL v3</b> (PySide6 / Qt WebEngine), the bundled Qt libraries are dynamically linked and may be replaced or relinked by the user.
 
 (C) 2026 Dr. Tobias Schulz
-
 </p>
 </div>
 

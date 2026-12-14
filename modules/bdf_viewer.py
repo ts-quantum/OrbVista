@@ -1059,8 +1059,8 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
 
             if (sys_platform != "Darwin") and qual > 8:
                 qual = 8
-                msg = " (quality capped at 8 for Linux/Win compatibility)"
-                self.lineEdit.setText("⚠️ Quality parameter reduced to '8' for Linux/Win compatibility")
+                msg = " (quality capped at 8 for cross-platform compatibility)"
+                self.lineEdit.setText("⚠️ Quality parameter reduced to '8' for cross-platform compatibility")
 
             if sys_platform == "Darwin":
                 # 3. Start Movie-Writer on macOS
@@ -1163,6 +1163,9 @@ class BDF_Viewer(QtWidgets.QDialog, Ui_Dialog):
                 self.lineEdit.setText(f"✅ MP4 Export completed.{msg}")
             except Exception as e:
                 self.lineEdit.setText(f"❌ Error during MP4 Export: {e}")
+            finally:
+                # reset mwriter to reactivate make_flicker_free
+                plotter.mwriter = None
 
             self.progressBar.setVisible(False)
             self.abort.setVisible(False)
