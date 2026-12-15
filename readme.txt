@@ -68,7 +68,7 @@ PSI-4:
 D. G. A. Smith, L. A. Burns, et al., "Psi4 1.4: Open-source software for high-throughput quantum chemistry", 
 J. Chem. Phys., 152, 184108 (2020). doi: 10.1063/5.0006002.
 
-Ex4: Sodium-Wolfram-Bronze (PBE, E_cutoff 550 eV, Grid: 2x2x2 Monkhorst-Pack k-points)
+Ex4: Sodium-Tungsten-Bronze (PBE, E_cutoff 550 eV, Grid: 2x2x2 Monkhorst-Pack k-points)
 GPAW:
 J. J. Mortensen et al., GPAW: An open Python package for electronic structure calculations, J. Chem. Phys. 160, 092503 (2024).
 
